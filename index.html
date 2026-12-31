@@ -1,0 +1,398 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>StatMed — تحليل بيانات الأبحاث الإكلينيكية في المتصفح</title>
+<meta name="description" content="Clean, describe and analyse clinical research data entirely in your browser. No server, your data never leaves this device.">
+<link rel="stylesheet" href="styles.css">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#0b5563">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="StatMed">
+<link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+</head>
+<body>
+<header class="topbar">
+  <div class="wrap topbar-inner">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true">Σ</div>
+      <div>
+        <h1>StatMed</h1>
+        <p>تحليل بيانات الأبحاث الإكلينيكية في المتصفح · Clinical research data analysis</p>
+      </div>
+    </div>
+    <div class="badges">
+      <span class="badge badge-ok">🔒 البيانات لا تغادر جهازك · Data never leaves this device</span>
+      <span class="badge">بدون سيرفر · No server</span>
+      <button type="button" class="btn btn-ghost hidden" id="installBtn">📲 تثبيت التطبيق · Install app</button>
+    </div>
+  </div>
+</header>
+  <p class="hint small wrap" id="installHint">على Android: افتحي StatMed في Chrome ثم ⋮ ثم <strong>Install app</strong> أو <strong>Add to Home screen</strong> لتثبيته كتطبيق يعمل دون اتصال بعد أول تحميل (قراءة Excel تعمل من مكتبة محلية مدمجة بعد نشر مجلد المشروع).</p>
+
+<main class="wrap">
+  <nav class="steps" aria-label="خطوات العمل">
+    <a href="#step-study">0 · إعداد الدراسة</a>
+    <a href="#step-upload">1 · رفع البيانات</a>
+    <a href="#step-vars">2 · تعريف المتغيرات</a>
+    <a href="#step-clean">3 · التنظيف</a>
+    <a href="#step-desc">4 · الوصف وTable 1</a>
+    <a href="#step-analysis">5 · التحليلات</a>
+    <a href="#step-questionnaire">6 · الاستبيان</a>
+    <a href="#step-samplesize">7 · حجم العينة</a>
+    <a href="#step-reporting">8 · قائمة الإبلاغ</a>
+    <a href="#step-export">9 · التصدير</a>
+  </nav>
+
+
+  <!-- 0 Study setup wizard -->
+  <section class="card" id="step-study">
+    <h2>0 · إعداد الدراسة <span class="en">Study setup wizard</span></h2>
+    <p class="hint">ابدئي من سؤالك البحثي، وسيساعدك StatMed على ربطه بالأعمدة واقتراح خطة تحليل تراجعينها وتعتمدينها قبل التشغيل. هذه الخطوة اختيارية ويمكن تخطيها أو تعديلها في أي وقت.</p>
+    <p class="hint small"><strong>مثال:</strong> السؤال البحثي: «هل يرتبط استخدام دواء معين بتحسن ضغط الدم؟» الهدف الرئيسي (objective) هو ما تريدين معرفته، والـ outcome هو النتيجة التي ستقيسينها فعليًا، مثل «ضغط الدم الانقباضي بعد 3 أشهر» أو «حدوث مضاعفة: نعم/لا».</p>
+    <div class="grid2">
+      <label>السؤال البحثي · Research question <textarea id="studyQuestion" rows="2" placeholder="ما السؤال الذي تحاول الدراسة الإجابة عنه؟"></textarea></label>
+      <label>الهدف الرئيسي · Primary objective <textarea id="studyObjective" rows="2" placeholder="مثال: مقارنة ضغط الدم بين مجموعتين"></textarea></label>
+      <label>أهداف فرعية · Secondary objectives <textarea id="studySecondaryObjectives" rows="2" placeholder="هدف في كل سطر (اختياري)"></textarea></label>
+      <label>تصميم الدراسة · Study design
+        <select id="studyDesign">
+          <option value="">— اختاري أو اتركيه لاحقًا —</option>
+          <option value="cross-sectional">مقطعية · Cross-sectional</option>
+          <option value="cohort">كوهورت / متابعة · Cohort</option>
+          <option value="case-control">حالة وشاهد · Case-control</option>
+          <option value="rct">تجربة عشوائية · RCT</option>
+          <option value="quasi">شبه تجريبية · Quasi-experimental</option>
+          <option value="before-after">قبل وبعد · Before–after</option>
+          <option value="questionnaire">تحقق من استبيان · Questionnaire validation</option>
+          <option value="systematic-review">مراجعة منهجية · Systematic review</option>
+        </select>
+      </label>
+      <label>المجتمع / العينة · Population <input id="studyPopulation" type="text" placeholder="مثال: مرضى سكري بالغون في عيادة..."></label>
+      <label>التعرض أو التدخل · Exposure / intervention <input id="studyExposure" type="text" placeholder="مثال: دواء أ / مجموعة التدخل"></label>
+      <label>المقارنة · Comparator <input id="studyComparator" type="text" placeholder="مثال: رعاية معتادة / مجموعة ضابطة"></label>
+      <label>الناتج الرئيسي · Primary outcome <input id="studyPrimaryOutcome" type="text" placeholder="مثال: HbA1c بعد 6 أشهر"></label>
+      <label>نوع الناتج الرئيسي · Primary outcome type
+        <select id="studyOutcomeType">
+          <option value="">— غير محدد بعد —</option>
+          <option value="numeric">رقمي مستمر · Numeric</option>
+          <option value="binary">ثنائي نعم/لا · Binary</option>
+          <option value="categorical">فئوي · Categorical</option>
+          <option value="ordinal">ترتيبي · Ordinal</option>
+          <option value="time-to-event">زمن حتى حدث · Time-to-event</option>
+          <option value="score">درجة استبيان · Questionnaire score</option>
+        </select>
+      </label>
+      <label>نواتج ثانوية · Secondary outcomes <textarea id="studySecondaryOutcomes" rows="2" placeholder="ناتج في كل سطر (اختياري)"></textarea></label>
+      <label>متغيرات ضبط محتملة · Possible confounders <textarea id="studyConfounders" rows="2" placeholder="مثال: العمر، الجنس، BMI"></textarea></label>
+    </div>
+    <div id="studyMapping" class="hidden">
+      <h3>ربط الخطة بأعمدة ملفك · Map to your columns</h3>
+      <p class="hint small">بعد رفع الملف اختاري العمود الفعلي لكل عنصر. لن يُشغَّل أي تحليل نهائي تلقائيًا.</p>
+      <div class="grid2">
+        <label>عمود الناتج الرئيسي · Outcome column <select id="mapOutcome"></select></label>
+        <label>عمود التعرض / المجموعة · Exposure/group column <select id="mapExposure"></select></label>
+        <label>عمود الزمن للبقاء · Time column <select id="mapTime"></select></label>
+        <label>عمود الحدث للبقاء · Event column <select id="mapEvent"></select></label>
+      </div>
+      <p class="hint" style="margin-bottom:4px">متغيرات الضبط من الأعمدة · Covariates</p>
+      <div id="mapCovariates" class="check-list"></div>
+      <p class="hint small">بنود الاستبيان تُختار في قسم الاستبيان بالأسفل، وتُحفظ ضمن الخطة عند تشغيله.</p>
+    </div>
+    <div class="row gap wrap-row">
+      <button type="button" class="btn" id="saveStudyBtn">حفظ إعداد الدراسة</button>
+      <button type="button" class="btn btn-primary" id="suggestPlanBtn">اقتراح خطة تحليل</button>
+      <button type="button" class="btn hidden" id="approvePlanBtn">اعتماد الخطة المقترحة</button>
+      <button type="button" class="btn hidden" id="runPlanBtn">تشغيل التحليل الأساسي المعتمد</button>
+    </div>
+    <div id="suggestedPlanBox"></div>
+    <p class="hint small">الخطة المقترحة مساعدة تنظيمية بناءً على إجاباتك ونوع الناتج؛ لا تضمن ملاءمتها لبروتوكول الدراسة، ويجب مراجعتها واعتمادها من الباحث/الإحصائي.</p>
+  </section>
+
+  <!-- 1 Upload -->
+  <section class="card" id="step-upload">
+    <h2>1 · رفع البيانات <span class="en">Upload your data</span></h2>
+    <p class="hint">ملف Excel ‏(.xlsx / .xls) أو CSV. القراءة والتحليل يحدثان محليًا في هذه الصفحة فقط، ولا يُرفع أي شيء إلى خادم.
+      <span class="en">Files are read locally in this tab only.</span></p>
+    <div id="dropZone" class="dropzone" tabindex="0" role="button" aria-label="اختيار ملف البيانات">
+      <div class="dz-icon" aria-hidden="true">📂</div>
+      <p><strong>اسحبي ملف Excel أو CSV هنا</strong> أو اضغطي للاختيار</p>
+      <p class="en">Drop your Excel / CSV file here, or click to choose it</p>
+      <input type="file" id="fileInput" accept=".xlsx,.xls,.csv,text/csv" hidden>
+    </div>
+    <div class="row gap">
+      <button type="button" class="btn btn-ghost" id="sampleBtn">تجربة ببيانات اصطناعية · Load sample data</button>
+      <button type="button" class="btn btn-ghost" id="startOverBtn">البدء من جديد · Start over</button>
+    </div>
+    <p class="hint small">قراءة Excel تستخدم مكتبة SheetJS المحلية المدمجة في مجلد المشروع، فتعمل دون اتصال بعد تحميل التطبيق. ملف HTML الأحادي قد يحتاج CDN لقراءة Excel.
+      <span class="en">Excel reading uses the locally vendored SheetJS library in the project folder and works offline after the app loads.</span></p>
+    <div id="fileInfo" class="hidden">
+      <div class="row gap wrap-row">
+        <p id="fileSummary" class="file-summary"></p>
+        <label id="sheetLabel" class="hidden">الشيت · Sheet
+          <select id="sheetSelect"></select>
+        </label>
+      </div>
+      <div class="table-scroll"><table id="previewTable" class="table"></table></div>
+      <p class="hint small" id="previewNote"></p>
+    </div>
+    <p id="uploadError" class="error hidden" role="alert"></p>
+  </section>
+
+  <!-- 2 Variables -->
+  <section class="card hidden" id="step-vars">
+    <h2>2 · تعريف المتغيرات <span class="en">Define variables</span></h2>
+    <p class="hint">راجعي نوع كل عمود وعدّليه عند الحاجة. أعمدة <strong>identifier</strong> (مثل id أو الرقم التسلسلي) تُستبعد من كل التحليلات، و<strong>ignore</strong> تُستبعد من التقرير.
+      <span class="en">Identifiers are excluded from every analysis.</span></p>
+    <div class="table-scroll">
+      <table class="table" id="varsTable">
+        <thead><tr><th>العمود · Column</th><th>أمثلة · Examples</th><th>قيم مفقودة · Missing</th><th>النوع / الدور · Type</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- 3 Cleaning -->
+  <section class="card hidden" id="step-clean">
+    <h2>3 · تنظيف البيانات <span class="en">Data cleaning</span></h2>
+    <p class="hint">لا تغييرات صامتة: كل خطوة تختارينها تُسجَّل في Cleaning log ويظهر في التقرير وسكربت R.</p>
+    <div class="grid2">
+      <fieldset>
+        <legend>الصفوف المكررة · Duplicate rows</legend>
+        <label><input type="radio" name="dupOpt" value="remove" checked> حذف الصفوف المكررة تمامًا · Remove exact duplicates</label>
+        <label><input type="radio" name="dupOpt" value="keep"> إبقاؤها · Keep them</label>
+      </fieldset>
+      <fieldset>
+        <legend>القيم المفقودة · Missing values (افتراضي عام)</legend>
+        <label><input type="radio" name="missOpt" value="leave" checked> تركها كما هي (كل تحليل يذكر n المستخدم) · Leave as is</label>
+        <label><input type="radio" name="missOpt" value="median"> تعويض الرقمي بالوسيط والفئوي بالمنوال · Median / mode</label>
+        <label><input type="radio" name="missOpt" value="mean"> تعويض الرقمي بالمتوسط والفئوي بالمنوال · Mean / mode</label>
+        <label><input type="radio" name="missOpt" value="drop"> حذف أي صف فيه قيمة مفقودة · Drop rows</label>
+      </fieldset>
+    </div>
+    <div class="grid2">
+      <fieldset>
+        <legend>أرقام مع وحدات · Numbers with units</legend>
+        <label><input type="checkbox" id="extractUnitsOpt"> استخراج الرقم من قيم مثل 130 mmHg أو 3.5 mmol/L في الأعمدة الرقمية فقط، مع تسجيل أمثلة قبل/بعد</label>
+        <p class="hint small">لا تُحوَّل التواريخ أو النطاقات مثل 120/80 أو الأكواد الغامضة.</p>
+      </fieldset>
+      <fieldset>
+        <legend>فحص المعقولية الإكلينيكية · Clinical plausibility</legend>
+        <label><input type="checkbox" id="clinicalChecksOpt" checked> تنبيه لقيم خارج نطاقات واسعة معقولة لمتغيرات شائعة</label>
+        <p class="hint small">تنبيهات جودة بيانات فقط؛ لا حذف ولا تعديل تلقائي. انتبهي لاختلاف الوحدات والفئات العمرية.</p>
+      </fieldset>
+    </div>
+    <p class="hint small">تُزال تلقائيًا (مع التسجيل): الصفوف والأعمدة الفارغة تمامًا، والمسافات الزائدة حول النصوص، وتُحوَّل الأرقام المكتوبة كنص إلى أرقام في الأعمدة الرقمية.</p>
+    <button type="button" class="btn btn-primary" id="applyCleanBtn">تطبيق التنظيف والوصف · Apply cleaning</button>
+    <div id="cleanLogBox" class="hidden">
+      <h3>سجل التنظيف · Cleaning log</h3>
+      <ol id="cleanLogList" class="log"></ol>
+    </div>
+    <div id="clinicalBox"></div>
+  </section>
+
+  <!-- 4 Descriptives -->
+  <section class="card hidden" id="step-desc">
+    <h2>4 · الوصف وTable 1 <span class="en">Descriptives</span></h2>
+    <div id="descBox"></div>
+    <h3>Table 1 حسب مجموعة · Table 1 by group</h3>
+    <div class="row gap wrap-row">
+      <label>متغير التجميع · Group by
+        <select id="table1Group"></select>
+      </label>
+      <button type="button" class="btn" id="table1Btn">إنشاء Table 1</button>
+    </div>
+    <div id="table1Box"></div>
+    <h3>الرسوم · Charts</h3>
+    <p class="hint small">رسوم ملونة قابلة للتنزيل PNG/SVG، مع عنوان ومحاور وn وlegend عند الحاجة. اختاري «أبيض وأسود» لنسخة مجلات رمادية مميزة بالدرجات والخطوط.</p>
+    <div class="row gap wrap-row">
+      <label>نوع الرسم · Chart type
+        <select id="chartType">
+          <option value="auto">تلقائي حسب المتغيرات · Auto</option>
+          <option value="histogram">Histogram</option>
+          <option value="bar">Bar — فئوي</option>
+          <option value="groupedBar">Grouped bar — حسب مجموعة</option>
+          <option value="boxplot">Boxplot — حسب مجموعة</option>
+          <option value="scatter">Scatter + regression line</option>
+          <option value="line">Line — قياسات متكررة/زمن</option>
+        </select>
+      </label>
+      <label>المتغير الأساسي · Variable <select id="chartVar"></select></label>
+      <label>المجموعة / المتغير الثاني · Group / second variable <select id="chartGroup"></select></label>
+      <label>الألوان · Palette
+        <select id="chartPalette">
+          <option value="color">ملونة · Colour</option>
+          <option value="bw">أبيض وأسود للمجلات · Black &amp; white</option>
+        </select>
+      </label>
+      <button type="button" class="btn" id="chartBtn">رسم · Draw chart</button>
+      <button type="button" class="btn btn-ghost hidden" id="chartPngBtn">تنزيل PNG</button>
+      <button type="button" class="btn btn-ghost hidden" id="chartSvgBtn">تنزيل SVG</button>
+    </div>
+    <div id="chartBox" class="chart-box"></div>
+  </section>
+
+  <!-- 5 Analysis -->
+  <section class="card hidden" id="step-analysis">
+    <h2>5 · التحليلات الإحصائية <span class="en">Statistical analyses</span></h2>
+    <p class="hint">اختاري حسب نوع الناتج وعدد المجموعات والتصميم (مستقل/مزدوج/متكرر)، ثم المتغيرات صراحة. كل تحليل يُضاف إلى النتائج والتقرير وCSV وسكربت R.</p>
+    <details><summary>الاختبارات المدعومة فعليًا وما هو خارج النطاق</summary>
+      <p class="hint small"><strong>مدعوم:</strong> Welch t، Mann-Whitney، Chi-square، Fisher، OR/RR، ANOVA + Tukey HSD، Kruskal-Wallis + Dunn-Holm، two-way ANOVA (Type II)، ANCOVA، paired t، Wilcoxon، McNemar، Cochran Q، Friedman + Wilcoxon-Holm، repeated-measures ANOVA مع Mauchly/Greenhouse-Geisser، one-sample t/Wilcoxon، exact binomial، Pearson/Spearman، ROC/AUC (DeLong CI)، Cohen kappa، ICC، Bland-Altman، logistic/linear regression، Kaplan-Meier/log-rank، Cox (Efron)، Cronbach alpha.</p>
+      <p class="hint small"><strong>خارج النطاق حاليًا:</strong> mixed-effects models، meta-analysis، multiple imputation، propensity scores، structural equation models، تحليلات جينومية/صور، و«كل الاختبارات» حرفيًا. اختيار الاختبار لا يغني عن بروتوكول الدراسة ومراجعة إحصائي.</p>
+    </details>
+    <label>نوع التحليل · Analysis type
+      <select id="analysisType">
+        <optgroup label="مجموعات مستقلة · Independent groups">
+          <option value="compareNumeric">رقمي بين مجموعتين · Welch t / Mann-Whitney</option>
+          <option value="compareCategorical">نسب / فئوي · Chi-square / Fisher</option>
+          <option value="multiGroup">رقمي بين 3+ مجموعات · ANOVA / Kruskal + post-hoc</option>
+          <option value="twoWay">عاملان · Two-way ANOVA</option>
+          <option value="ancova">مجموعة + covariate · ANCOVA</option>
+        </optgroup>
+        <optgroup label="مزدوج ومتكرر · Paired / repeated">
+          <option value="paired">قبل / بعد رقمي · Paired t / Wilcoxon</option>
+          <option value="mcnemar">ثنائي مزدوج · McNemar</option>
+          <option value="repeated">قياسات متكررة · RM-ANOVA / Friedman / Cochran Q</option>
+        </optgroup>
+        <optgroup label="قيمة مرجعية ونسبة واحدة · One sample">
+          <option value="oneSample">رقمي ضد قيمة مرجعية · One-sample t / Wilcoxon</option>
+          <option value="oneProportion">نسبة واحدة · Exact binomial</option>
+        </optgroup>
+        <optgroup label="ارتباط وتشخيص واتفاق · Association / diagnostic / agreement">
+          <option value="correlation">ارتباط رقمي · Pearson / Spearman + scatter</option>
+          <option value="roc">تشخيص · ROC / AUC</option>
+          <option value="agreement">اتفاق · Kappa / ICC / Bland-Altman</option>
+        </optgroup>
+        <optgroup label="انحدار وبقاء · Regression / survival">
+          <option value="logistic">انحدار لوجستي · Logistic regression</option>
+          <option value="linear">انحدار خطي · Linear regression</option>
+          <option value="survival">Kaplan-Meier وlog-rank · Survival</option>
+          <option value="cox">Cox proportional hazards</option>
+        </optgroup>
+      </select>
+    </label>
+    <div id="analysisFields" class="analysis-fields"></div>
+    <button type="button" class="btn btn-primary" id="runAnalysisBtn">تشغيل التحليل · Run analysis</button>
+    <p id="analysisError" class="error hidden" role="alert"></p>
+    <div id="resultsBox"></div>
+  </section>
+
+  <!-- 6 Questionnaire -->
+  <section class="card hidden" id="step-questionnaire">
+    <h2>6 · ثبات الاستبيان <span class="en">Questionnaire reliability</span></h2>
+    <p class="hint">اختاري بنود المقياس، وحدّدي البنود المعكوسة وحدود المقياس إن وجدت. يُحسب Cronbach alpha وارتباط كل بند بالمجموع المصحح وalpha عند حذف البند، إضافة إلى متوسط ومجموع الدرجة لكل مستجيب.</p>
+    <div id="questItems" class="check-list"></div>
+    <div class="row gap wrap-row">
+      <label>أدنى قيمة في المقياس · Scale min <input type="number" id="questMin" placeholder="1" class="num"></label>
+      <label>أعلى قيمة · Scale max <input type="number" id="questMax" placeholder="5" class="num"></label>
+      <button type="button" class="btn btn-primary" id="questBtn">فحص الثبات · Check reliability</button>
+    </div>
+    <div class="grid2">
+      <label>المجالات Domains (اختياري): سطر لكل مجال بصيغة الاسم: بند1, بند2
+        <textarea id="questDomains" rows="3" placeholder="الأعراض: q1, q2&#10;الرضا: q3, q4"></textarea></label>
+      <div>
+        <label>التعامل مع بنود مفقودة · Missing items
+          <select id="questMissingPolicy">
+            <option value="complete">حالات مكتملة فقط · Complete case</option>
+            <option value="prorate">تعويض تناسبي prorating عند كفاية البنود المجابة</option>
+          </select>
+        </label>
+        <label>أدنى نسبة بنود مجابة للـ prorating % <input type="number" id="questMinProp" value="80" min="1" max="100" class="num"></label>
+        <label>حدود قطع cut-offs يدخلها المستخدم (مفصولة بفواصل) <input type="text" id="questCutoffs" placeholder="مثال: 15, 20"></label>
+        <label>مقارنة الدرجات حسب مجموعة (اختياري) <select id="questGroup"></select></label>
+        <label><input type="checkbox" id="questDomainCorr"> ارتباطات بين درجات المجالات</label>
+      </div>
+    </div>
+    <p id="questError" class="error hidden" role="alert"></p>
+    <div id="questBox"></div>
+  </section>
+
+  <!-- 7 Sample size -->
+  <section class="card" id="step-samplesize">
+    <h2>7 · حجم العينة <span class="en">Sample size</span></h2>
+    <p class="hint">يعمل دون رفع بيانات. النتائج تقريبية وتفترض العينة العشوائية البسيطة؛ راجعي الافتراضات مع إحصائي قبل اعتمادها في بروتوكول.</p>
+    <label>التصميم · Design
+      <select id="ssType">
+        <option value="twoMeans">مقارنة متوسطين مستقلين · Two means</option>
+        <option value="pairedMeans">متوسطان مزدوجان / عينة واحدة · Paired means</option>
+        <option value="twoProps">مقارنة نسبتين · Two proportions</option>
+        <option value="oneProp">نسبة واحدة بدقة محددة · One proportion (precision)</option>
+        <option value="correlation">ارتباط · Correlation</option>
+        <option value="anova">ANOVA أحادي الاتجاه · One-way ANOVA</option>
+        <option value="survival">بقاء / log-rank · Survival (Schoenfeld)</option>
+      </select>
+    </label>
+    <div id="ssFields" class="analysis-fields"></div>
+    <div class="grid3">
+      <label>α (alpha) <input type="number" id="ssAlpha" value="0.05" step="0.01" min="0.001" max="0.2" class="num"></label>
+      <label>القدرة · Power <input type="number" id="ssPower" value="0.80" step="0.05" min="0.5" max="0.99" class="num"></label>
+      <label>تسرب متوقع % · Dropout % <input type="number" id="ssDropout" value="0" step="1" min="0" max="90" class="num"></label>
+      <label>اتجاه الاختبار · Sided
+        <select id="ssSided"><option value="two">ثنائي الجانب · Two-sided</option><option value="one">أحادي الجانب · One-sided</option></select>
+      </label>
+    </div>
+    <p class="hint small">حجم عينة logistic regression غير مضمن في هذه النسخة لاختلاف صيغه وافتراضاته؛ استخدمي حسابًا موثقًا من بروتوكول/إحصائي. حساب survival يعرض الأحداث المطلوبة أولًا ثم العدد الكلي حسب احتمال الحدث المتوقع.</p>
+    <button type="button" class="btn btn-primary" id="ssBtn">حساب · Calculate</button>
+    <p id="ssError" class="error hidden" role="alert"></p>
+    <div id="ssBox"></div>
+  </section>
+
+
+  <!-- 8 Reporting checklist -->
+  <section class="card hidden" id="step-reporting">
+    <h2>8 · قائمة الإبلاغ المساعدة <span class="en">Reporting checklist</span></h2>
+    <p class="hint">قائمة مختصرة للمساعدة على التذكر، وليست النسخة الرسمية الكاملة من الدليل. راجعي المصدر الرسمي قبل التقديم للمجلة.</p>
+    <label>نوع الدراسة / الدليل · Guideline
+      <select id="reportingGuideline">
+        <option value="">— اختاري —</option>
+        <option value="STROBE">STROBE — دراسات ملاحظية</option>
+        <option value="CONSORT">CONSORT — تجارب عشوائية</option>
+        <option value="PRISMA">PRISMA 2020 — مراجعات منهجية</option>
+        <option value="SAMPL">SAMPL — إبلاغ إحصائي عام</option>
+      </select>
+    </label>
+    <div id="reportingBox"></div>
+  </section>
+
+  <!-- 9 Export -->
+  <section class="card hidden" id="step-export">
+    <h2>9 · التصدير <span class="en">Export</span></h2>
+    <p class="hint">التقرير يجمع سجل التنظيف والوصف وTable 1 وكل التحليلات التي شغّلتِها. سكربت R يعيد نفس الخطوات على ملفك الأصلي.</p>
+    <div class="row gap wrap-row">
+      <button type="button" class="btn btn-primary" id="exportReportBtn">تقرير Word ‏(.doc)</button>
+      <button type="button" class="btn" id="exportResultsCsvBtn">النتائج CSV</button>
+      <button type="button" class="btn" id="exportCleanCsvBtn">البيانات المنظفة CSV</button>
+      <button type="button" class="btn" id="exportRBtn">سكربت R</button>
+      <button type="button" class="btn" id="exportPlanBtn">خطة التحليل JSON</button>
+      <button type="button" class="btn" id="exportAuditBtn">سجل التدقيق JSON</button>
+    </div>
+    <p class="hint small">حزمة إعادة الإنتاج: التقرير (فيه إصدار StatMed وبصمة SHA-256 للملف الأصلي وقرارات التنظيف) + analysis-plan.json + سكربت R.
+      راجعي الأرقام مقابل بروتوكول الدراسة قبل النشر؛ هذا التطبيق أداة مساعدة ولا يغني عن مراجعة إحصائي.</p>
+  </section>
+
+  <section class="card" id="methods">
+    <h2>المنهجية والتحقق <span class="en">Methods &amp; validation</span></h2>
+    <div class="methods">
+      <p>كل الحسابات حتمية (deterministic) وتعمل محليًا: لا عشوائية ولا bootstrap/permutation في هذه النسخة.
+      الوصف الرقمي بـ mean وsample SD ‏(n−1) وmedian [Q1–Q3]؛ المقارنات بـ Welch t وMann-Whitney U،
+      والنسب بـ Chi-square/Fisher exact مع OR وRR وفترات ثقة 95%، وأكثر من مجموعتين بـ ANOVA/Kruskal-Wallis،
+      والارتباط بـ Pearson/Spearman، والمزدوج بـ paired t/Wilcoxon، والانحدار اللوجستي والخطي وCox proportional hazards (Efron ties)، إضافة إلى McNemar وCochran Q وFriedman وrepeated-measures ANOVA وtwo-way ANOVA وANCOVA وROC/AUC وkappa/ICC/Bland-Altman وpost-hoc مصحح، بمتنبئات يختارها المستخدم صراحة
+      مع استبعاد أعمدة identifier دائمًا.</p>
+      <p>دوال الإحصاء مختبرة آليًا مقابل قيم مرجعية من R ‏(base/stats) وscipy/statsmodels على datasets منشورة
+      مثل R <em>sleep</em> و<em>PlantGrowth</em> و<em>mtcars</em>؛ التفاصيل والفروق المسموحة في ملف
+      <code>VALIDATION.md</code> داخل المشروع. الأداة مختبرة ضمن نطاق ميزاتها، وليست معتمدة سريريًا ولا بديلًا عن
+      مراجعة إحصائي وبروتوكول الدراسة.</p>
+    </div>
+  </section>
+
+  <footer class="footer">
+    <p>StatMed يعمل بالكامل في متصفحك. الملفات تُقرأ محليًا ولا تُرفع أبدًا. · StatMed runs entirely in your browser; files are read locally and never uploaded.</p>
+  </footer>
+</main>
+
+<script src="stats.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
