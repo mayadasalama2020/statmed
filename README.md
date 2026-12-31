@@ -103,7 +103,9 @@ No build step, no backend, no environment variables.
 
 ## التحقق · Validation
 
-كل الحسابات حتمية (deterministic): لا عشوائية ولا bootstrap/permutation.
+كل الحسابات حتمية (deterministic) باستثناء Fisher–Freeman–Halton Monte Carlo
+الموثق بالبذرة (seed=20261231 افتراضيًا) وعدد المحاكاة (B=20000) وخطأ Monte Carlo،
+ويُستخدم فقط عند تجاوز تعداد الجداول الدقيق حد 2,000,000 جدول؛ لا bootstrap.
 دوال الإحصاء مختبرة آليًا مقابل قيم مرجعية من R ‏(base/stats) وscipy على datasets
 منشورة (R `sleep` و`PlantGrowth` و`mtcars` وغيرها). التفاصيل في
 [VALIDATION.md](VALIDATION.md).
@@ -119,7 +121,10 @@ node tests/v12.test.js          # 105 Cox/catalog/charts/sample-size/Excel check
 node tests/v121.test.js         # 30 exact-tests/kappa-CI/model-warning/p-format checks
 node tests/external-validation.test.js # 18 published-aggregate external checks
 node tests/v122.test.js         # 19 private R/SPSS package + privacy-separation checks
-# المجموع: 671 اختبارًا
+node tests/ams-validation.test.js # 35 AMS published-aggregate checks
+node tests/saudi-diarrhea-validation.test.js # 33 Saudi questionnaire checks
+node tests/v123.test.js         # 44 Fisher R x C + categorical post-hoc checks
+# المجموع: 783 اختبارًا
 ```
 
 ## حدود النسخة · Limitations
@@ -179,3 +184,19 @@ README.md     هذا الملف
   الاستبيان وحدود القطع والمقارنات والارتباطات، وTable 1.
 - الأكواد لا تُضمّن في التقرير القابل للمشاركة أو CSV النتائج. لا password
   gate؛ الخصوصية هنا أن بيانات/جلسة كل مستخدم تبقى على جهازه ولا تُرفع.
+
+## v1.2.3
+
+- Fisher–Freeman–Halton exact للجداول R×C أكبر من 2×2 (تعريف R `fisher.test`:
+  مجموع احتمالات الجداول ذات الهوامش الثابتة الأقل احتمالًا من الجدول المشاهد)،
+  ويصبح الاختبار الأساسي تلقائيًا عند أي عدد متوقع < 5. التعداد الدقيق حتى
+  2,000,000 جدول؛ بعدها Monte Carlo ببذرة موثقة (seed=20261231، B=20000،
+  p=(1+extreme)/(B+1)) مع عرض MC SE وتنبيه صريح أنه تقدير لا exact.
+- Post-hoc زوجي بين مستويات متغير التجميع بعد Chi-square/Fisher دال: كل زوج
+  جدول 2×C يُختبر بـFisher عند expected<5 وإلا Chi-square، مع p الخام وHolm
+  وBonferroni وCramér V وفروق نسب كل فئة، في الواجهة والتقرير وCSV وكود R؛
+  SPSS يصرّح بحاجة Exact Tests وغياب مقابل مباشر للـpost-hoc. مقارنات الأعمدة
+  متاحة في `categoricalPosthoc(..., {dimension:'columns'})` كعائلة مستقلة.
+- تحقق Arar 2024: التعليم×المعرفة exact p=0.0479 مقابل 0.048 منشورة،
+  والتعليم×الممارسات p=8.5×10⁻⁶ مقابل <0.001؛ جداول 4×3 بـMonte Carlo
+  الموثق طابقت المنشور ضمن خطأ Monte Carlo (انظر VALIDATION.md).

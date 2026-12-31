@@ -1,7 +1,8 @@
 # StatMed — Validation
 
-StatMed's statistics are **deterministic** (no randomness, bootstrap, or
-permutation anywhere in v1.2.2) and are tested against reference values from
+StatMed's statistics are **deterministic** except for the documented seeded
+Monte Carlo Fisher-Freeman-Halton fallback in v1.2.3 (seed, simulation count
+and MC error reported with every such p-value; no bootstrap) and are tested against reference values from
 **R (base/stats)** and **scipy 1.11.4**, using published example datasets.
 This document records, per function/test: the reference source, the data, the
 expected value, StatMed's value, the tolerance, and pass/fail.
@@ -19,10 +20,13 @@ node tests/v12.test.js          # 105 Cox/catalog/charts/sample-size/Excel check
 node tests/v121.test.js         # 30 exact-tests/kappa-CI/model-warning/p-format checks
 node tests/external-validation.test.js # 18 published-aggregate external checks
 node tests/v122.test.js         # 19 private R/SPSS package + privacy-separation checks
+node tests/ams-validation.test.js # 35 AMS published-aggregate checks
+node tests/saudi-diarrhea-validation.test.js # 33 Saudi questionnaire checks
+node tests/v123.test.js         # 44 Fisher R x C + categorical post-hoc checks
 ```
 
-Latest run (v1.2.2): **671 passed, 0 failed** across ten suites
-(144 + 41 + 20 + 256 + 25 + 13 + 105 + 30 + 18 + 19).
+Latest run (v1.2.3): **783 passed, 0 failed** across thirteen suites
+(144 + 41 + 20 + 256 + 25 + 13 + 105 + 30 + 18 + 19 + 35 + 33 + 44).
 Largest relative difference vs reference in the original validation suite:
 **1.46 × 10⁻³** (Wilcoxon normal-approximation p-value, see note †).
 Largest relative difference in the v1.2 suite: **4.75 × 10⁻⁷**.
@@ -270,3 +274,63 @@ and a boxplot was used to generate both scripts.
   Session data/code remain local and are not uploaded or shown to another
   person; only the person downloading on their own device receives their own
   session package.
+
+## AMS validation (`AMS_VALIDATION.md`, `tests/ams-validation.test.js`, 35 checks)
+
+StatMed v1.2.2 was recalculated against published aggregate tables from four
+antimicrobial stewardship studies: Swidan et al. *BMC Infect Dis* 2025;25:1111
+(Dr Mayada's linezolid ASP cohort), Metz et al. *Front Pediatr* 2019;7:478,
+Papan et al. *Antimicrob Resist Infect Control* 2021;10:99, and Amer et al.
+*Ann Saudi Med* 2013;33:547–554.
+
+- Swidan adherence 25.7%→100% and timeout 40.4%→98.3% reproduced exactly as
+  +74.31 and +57.94 percentage points, both p<0.001. StatMed uncorrected
+  phi=0.710/0.566 versus published 0.70/0.55; the published values are
+  reproduced by Yates-corrected chi-square, which StatMed does not yet expose.
+- Metz guideline adherence chi-square p=0.00001649 versus published 0.000016.
+- Papan vancomycin target-attainment Fisher p=0.03313 versus published 0.0331;
+  aggregate LRSE proportion fell 12.70%→2.59% (RR=0.204), while monthly
+  Mann–Whitney consumption p-values cannot be reproduced without monthly data.
+- Amer initial appropriateness chi-square p=0.37884 versus published .379 and
+  mortality p=0.15024 versus published .150.
+- DDD/DOT/cost/susceptibility percent changes were arithmetic checks only where
+  pharmacy quantities, prices, monthly values, or isolate denominators were
+  not published. StatMed has no dedicated DDD/DOT, antibiogram, AWaRe, cost,
+  or interrupted-time-series module yet; see `AMS_VALIDATION.md` for the
+  prioritised gap analysis.
+
+## v1.2.3 Fisher-Freeman-Halton R x C + categorical post-hoc (`tests/v123.test.js`, 44 checks)
+
+Definition follows R `fisher.test` for R x C tables: fixed margins,
+p = sum of probabilities of tables no more probable than the observed
+table. R was not available in the build environment, so no R run is
+claimed; verification is (a) independent exact rational-arithmetic
+enumeration for small tables, and (b) Bayomy et al. 2024 (Arar) published
+p-values from `SAUDI_DIARRHEA_VALIDATION.md`.
+
+| Check | Reference | StatMed | Result |
+|---|---|---|---|
+| 3x3 [[2,0,1],[0,3,1],[1,1,2]] | 773/1925 = 0.401558 (rational enumeration) | identical to 1e-12 | PASS |
+| 3x2 [[5,1],[1,4],[2,2]] | 21/143 = 0.146853 (rational enumeration) | identical to 1e-12 | PASS |
+| Arar education x knowledge (3x3, exact, 90,999 tables) | published p=0.048 | p=0.047852 | PASS |
+| Arar education x practice (3x3, exact, 465,374 tables) | published p<0.001 | p=8.45e-6 | PASS |
+| Arar age x knowledge (4x3, Monte Carlo B=20000, seed=20261231) | published p=0.728 | p=0.727564, MC SE 0.00315 | PASS within MC error |
+| Arar occupation x knowledge (4x3, Monte Carlo) | published p=0.233 | p=0.239088, MC SE 0.00302 | PASS within MC error |
+| Arar age x practice (4x3, Monte Carlo) | published p=0.567 | p=0.565172, MC SE 0.00351 | PASS within MC error |
+| Arar occupation x practice (4x3, Monte Carlo) | published p=0.331 | p=0.330183, MC SE 0.00333 | PASS within MC error |
+| Arar age x knowledge exact with raised cap (40,405,652 tables) | published p=0.728 | p=0.728449 | PASS |
+
+Monte Carlo limits, stated plainly: exact enumeration is capped at
+2,000,000 tables to keep the browser responsive; beyond that the p-value
+is a seeded Monte Carlo estimate (default B=20000, seed=20261231,
+p=(1+extreme)/(B+1), MC SE reported, B reduced for very large n and the
+reduction disclosed in the result). It is reproducible with the same seed
+but is not exact; near p=0.05 it should be confirmed with R `fisher.test`
+(exact or larger B) before publication. Requesting exact beyond the cap
+throws rather than silently approximating.
+
+Post-hoc (Arar education x knowledge): pairwise 2x3 Fisher p-values
+0.032922 / 0.013164 / 0.620985; Holm 0.065844 / 0.039493 / 0.620985;
+Bonferroni 0.098767 / 0.039493 / 1. Only no-certificate vs
+bachelor/postgraduate survives Holm correction, with low knowledge
+66.7% vs 25.2% (difference 41.4 percentage points, Cramér V=0.179).

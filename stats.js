@@ -605,6 +605,253 @@
     };
   }
 
+  /* Fisher-Freeman-Halton exact test for R x C tables (R fisher.test
+     definition): with both margins fixed, p is the sum of probabilities of
+     all tables no more probable than the observed table, where
+     P(table) = (prod row! prod col!) / (n! prod cell!).
+     Exact enumeration is used while the number of tables with the observed
+     margins stays within options.maxTables (default 2,000,000). Beyond that
+     (or when options.method === 'monte-carlo') a seeded Monte Carlo estimate
+     is used: column labels are permuted against fixed row labels, which
+     samples tables with exactly the fixed-margin null distribution, and
+     p = (1 + #{P(sim) <= P(obs)}) / (B + 1) as in R simulate.p.value.
+     The seed and number of simulations are always reported, so a Monte
+     Carlo p-value is reproducible but remains an estimate with Monte Carlo
+     error (reported as mcSE); it is never labelled "exact". */
+  function mulberry32(seed) {
+    var a = seed >>> 0;
+    return function () {
+      a |= 0; a = (a + 0x6D2B79F5) | 0;
+      var t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  function fisherExactRxC(table, options) {
+    options = options || {};
+    var rows = table.length;
+    var cols = rows ? table[0].length : 0;
+    if (rows < 2 || cols < 2) throw new Error('Fisher R×C يحتاج جدولًا 2×2 على الأقل.');
+    var counts = [], rowTotals = [], colTotals = new Array(cols).fill(0), n = 0;
+    var i, j;
+    for (i = 0; i < rows; i++) {
+      if (!table[i] || table[i].length !== cols)
+        throw new Error('جدول Fisher غير منتظم الأعمدة.');
+      counts.push([]); var rt = 0;
+      for (j = 0; j < cols; j++) {
+        var v = toNumber(table[i][j]);
+        if (isNaN(v) || v < 0 || Math.floor(v) !== v)
+          throw new Error('خلايا Fisher يجب أن تكون أعدادًا صحيحة غير سالبة.');
+        counts[i].push(v); rt += v; colTotals[j] += v;
+      }
+      rowTotals.push(rt); n += rt;
+    }
+    if (n === 0) throw new Error('جدول Fisher فارغ.');
+    // Drop all-zero margins: they carry no information and R errors on them.
+    var keepR = rowTotals.map(function (t) { return t > 0; });
+    var keepC = colTotals.map(function (t) { return t > 0; });
+    if (keepR.some(function (k) { return !k; }) || keepC.some(function (k) { return !k; })) {
+      counts = counts.filter(function (_, ii) { return keepR[ii]; })
+        .map(function (row) { return row.filter(function (_, jj) { return keepC[jj]; }); });
+      return fisherExactRxC(counts, options);
+    }
+    var logFact = [0];
+    for (i = 1; i <= n; i++) logFact.push(logFact[i - 1] + Math.log(i));
+    var logConst = -logFact[n];
+    rowTotals.forEach(function (t) { logConst += logFact[t]; });
+    colTotals.forEach(function (t) { logConst += logFact[t]; });
+    function logProbOf(cellsFlat) {
+      var s = logConst;
+      for (var q = 0; q < cellsFlat.length; q++) s -= logFact[cellsFlat[q]];
+      return s;
+    }
+    var flatObs = [];
+    counts.forEach(function (row) { row.forEach(function (v) { flatObs.push(v); }); });
+    var logPObs = logProbOf(flatObs);
+    var tol = 1e-9;
+    var maxTables = options.maxTables || 2000000;
+    var seed = options.seed === undefined ? 20261231 : options.seed;
+    var simulations = options.simulations || 20000;
+
+    function monteCarlo(reason) {
+      // Cap total work for very large n; disclose any reduction.
+      var B = simulations;
+      while (B > 2000 && n * B > 40000000) B = Math.floor(B / 2);
+      var rowLabels = [], colLabels = [];
+      for (i = 0; i < rows; i++) for (j = 0; j < cols; j++)
+        for (var q = 0; q < counts[i][j]; q++) { rowLabels.push(i); colLabels.push(j); }
+      var rand = mulberry32(seed);
+      var extreme = 0;
+      var simCounts = new Array(rows * cols);
+      for (var b = 0; b < B; b++) {
+        for (var s = colLabels.length - 1; s > 0; s--) {
+          var u = Math.floor(rand() * (s + 1));
+          var tmp = colLabels[s]; colLabels[s] = colLabels[u]; colLabels[u] = tmp;
+        }
+        simCounts.fill(0);
+        for (var m = 0; m < n; m++) simCounts[rowLabels[m] * cols + colLabels[m]]++;
+        if (logProbOf(simCounts) <= logPObs + tol) extreme++;
+      }
+      var p = (1 + extreme) / (B + 1);
+      return {
+        test: 'Fisher-Freeman-Halton (Monte Carlo)',
+        p: p, method: 'monte-carlo', exact: false,
+        simulations: B, extreme: extreme, seed: seed,
+        mcSE: Math.sqrt(p * (1 - p) / B),
+        tablesEnumerated: null, n: n, rows: rows, cols: cols,
+        methodLabel: 'Monte Carlo p-value (B=' + B + ', seed=' + seed +
+          ', MC SE≈' + Math.sqrt(p * (1 - p) / B).toExponential(2) + '; ' + reason + ')'
+      };
+    }
+
+    if (options.method === 'monte-carlo')
+      return monteCarlo('requested');
+    if (rows === 2 && cols === 2) {
+      var f2 = fisherExact2x2(counts);
+      return {
+        test: 'Fisher exact', p: f2.p, method: 'exact', exact: true,
+        simulations: null, seed: null, mcSE: null,
+        tablesEnumerated: null, n: n, rows: 2, cols: 2,
+        methodLabel: 'Exact p-value (2×2 hypergeometric enumeration)'
+      };
+    }
+    // Enumerate the (rows-1) x (cols-1) free cells; last row/column follow
+    // from the margins. Bounds prune values that cannot complete the table.
+    var rowRem = rowTotals.slice(), colRem = colTotals.slice();
+    var cells = new Array(rows * cols).fill(0);
+    var enumerated = 0, pSum = 0, overflow = false;
+    function suffixSum(arr, from) {
+      var s = 0; for (var q = from; q < arr.length; q++) s += arr[q]; return s;
+    }
+    function rec(idx, sumLogFactCells) {
+      if (overflow) return;
+      var r = Math.floor(idx / cols), c = idx % cols;
+      if (r === rows - 1) {
+        // Fill last row from remaining column totals; check row margin.
+        var lastRowSum = 0, s = sumLogFactCells;
+        for (j = 0; j < cols - 1; j++) {
+          cells[(rows - 1) * cols + j] = colRem[j];
+          s += logFact[colRem[j]]; lastRowSum += colRem[j];
+        }
+        var corner = rowRem[rows - 1] - lastRowSum;
+        if (corner < 0 || corner !== colRem[cols - 1]) return;
+        cells[(rows - 1) * cols + cols - 1] = corner;
+        s += logFact[corner];
+        enumerated++;
+        if (enumerated > maxTables) { overflow = true; return; }
+        var lp = logConst - s;
+        if (lp <= logPObs + tol) pSum += Math.exp(lp);
+        return;
+      }
+      if (c === cols - 1) {
+        // Last free column of this row is determined by the row margin.
+        var vLast = rowRem[r];
+        if (vLast < 0 || vLast > colRem[cols - 1]) return;
+        cells[r * cols + cols - 1] = vLast;
+        rowRem[r] -= vLast; colRem[cols - 1] -= vLast;
+        rec(idx + 1, sumLogFactCells + logFact[vLast]);
+        rowRem[r] += vLast; colRem[cols - 1] += vLast;
+        return;
+      }
+      var lo = Math.max(0,
+        rowRem[r] - suffixSum(colRem, c + 1),
+        colRem[c] - suffixSum(rowRem, r + 1));
+      var hi = Math.min(rowRem[r], colRem[c]);
+      for (var v = lo; v <= hi; v++) {
+        cells[r * cols + c] = v;
+        rowRem[r] -= v; colRem[c] -= v;
+        rec(idx + 1, sumLogFactCells + logFact[v]);
+        rowRem[r] += v; colRem[c] += v;
+        if (overflow) return;
+      }
+    }
+    rec(0, 0);
+    if (overflow) {
+      if (options.method === 'exact')
+        throw new Error('عدد الجداول ذات الهوامش نفسها يتجاوز حد التعداد (' +
+          maxTables + ')؛ استخدم Monte Carlo مع بذرة موثقة.');
+      return monteCarlo('exact enumeration exceeded ' + maxTables + ' tables');
+    }
+    return {
+      test: 'Fisher-Freeman-Halton exact',
+      p: Math.min(1, pSum), method: 'exact', exact: true,
+      simulations: null, seed: null, mcSE: null,
+      tablesEnumerated: enumerated, n: n, rows: rows, cols: cols,
+      methodLabel: 'Exact p-value (Fisher-Freeman-Halton; ' + enumerated +
+        ' tables with fixed margins enumerated)'
+    };
+  }
+
+  /* Pairwise post-hoc comparisons between row levels of an R x C table
+     (e.g. education levels x knowledge category). Each pair forms a 2 x C
+     sub-table tested with Fisher-Freeman-Halton when any expected count is
+     < 5, otherwise Pearson chi-square. Raw p-values are adjusted across the
+     row-pair family with Holm and Bonferroni. Effect size is Cramér V for
+     the sub-table plus, for every column category, the difference in row
+     percentages (percentage points) so the direction is interpretable.
+     Column-pair comparisons are available with options.dimension='columns'
+     and are adjusted as their own family; the app reports row pairs by
+     default because rows are the grouping variable. */
+  function categoricalPosthoc(table, rowLabels, colLabels, options) {
+    options = options || {};
+    var dimension = options.dimension || 'rows';
+    var work = table, labels = rowLabels, otherLabels = colLabels;
+    if (dimension === 'columns') {
+      work = table[0].map(function (_, j) {
+        return table.map(function (row) { return row[j]; });
+      });
+      labels = colLabels; otherLabels = rowLabels;
+    }
+    var comparisons = [];
+    for (var a = 0; a < work.length; a++) {
+      for (var b = a + 1; b < work.length; b++) {
+        var sub = [work[a].slice(), work[b].slice()];
+        var chi = chiSquare(sub);
+        var useFisher = chi.minExpected < 5;
+        var fisher = useFisher ? fisherExactRxC(sub, options.fisherOptions) : null;
+        var totA = sub[0].reduce(function (x, y) { return x + y; }, 0);
+        var totB = sub[1].reduce(function (x, y) { return x + y; }, 0);
+        comparisons.push({
+          pair: [labels[a], labels[b]],
+          table: sub, n: chi.n,
+          test: useFisher ? fisher.test : 'Chi-square',
+          method: useFisher ? fisher.method : 'asymptotic',
+          methodLabel: useFisher ? fisher.methodLabel :
+            'Pearson chi-square (all expected counts ≥ 5)',
+          statistic: useFisher ? null : chi.statistic,
+          df: useFisher ? null : chi.df,
+          p: useFisher ? fisher.p : chi.p,
+          minExpected: chi.minExpected,
+          cramersV: chi.cramersV,
+          percentDifferences: otherLabels.map(function (lab, j) {
+            return {
+              category: lab,
+              percent1: totA ? 100 * sub[0][j] / totA : NaN,
+              percent2: totB ? 100 * sub[1][j] / totB : NaN,
+              difference: (totA && totB)
+                ? 100 * sub[0][j] / totA - 100 * sub[1][j] / totB : NaN
+            };
+          })
+        });
+      }
+    }
+    var raw = comparisons.map(function (c) { return c.p; });
+    var holm = adjustPValues(raw, 'holm');
+    var bonf = adjustPValues(raw, 'bonferroni');
+    comparisons.forEach(function (c, i) {
+      c.pHolm = holm[i];
+      c.pBonferroni = bonf[i];
+      c.pAdjusted = holm[i];
+      c.adjustment = 'Holm (Bonferroni also reported)';
+    });
+    return {
+      dimension: dimension,
+      familySize: comparisons.length,
+      comparisons: comparisons
+    };
+  }
+
   function effect2x2(table) {
     var e1 = table[0][0], ne1 = table[0][1];
     var e2 = table[1][0], ne2 = table[1][1];
@@ -2865,6 +3112,8 @@
     mannWhitney: mannWhitney,
     chiSquare: chiSquare,
     fisherExact2x2: fisherExact2x2,
+    fisherExactRxC: fisherExactRxC,
+    categoricalPosthoc: categoricalPosthoc,
     effect2x2: effect2x2,
     anova: anova,
     kruskal: kruskal,

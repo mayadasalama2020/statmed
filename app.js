@@ -2,7 +2,7 @@
 /* StatMed — clinical research data analysis, entirely in the browser.
    No data is uploaded anywhere. Statistics: stats.js (window.StatMedStats). */
 const S = window.StatMedStats;
-const VERSION = '1.2.2';
+const VERSION = '1.2.3';
 const $ = (id) => document.getElementById(id);
 const esc = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const isMissing = (v) => v === null || v === undefined || (typeof v === 'string' && v.trim() === '') || (typeof v === 'number' && Number.isNaN(v));
@@ -1064,9 +1064,26 @@ function runCompareCategorical() {
         rowArr.map((n) => `<td class="num-cell">${n} (${tot ? fmt(100 * n / tot, 1) : '—'}%)</td>`).join('') + '</tr>';
     }).join('') + '</tbody></table></div>';
   html += `<p><strong>Chi-square:</strong> χ²(${chi.df}) = ${fmt(chi.statistic)}، ${pText(chi.p)} · Cramér V = ${fmt(chi.cramersV)} · n = ${chi.n}</p>`;
-  if (chi.minExpected < 5) html += `<p class="warn">تحذير: أصغر عدد متوقع = ${fmt(chi.minExpected, 2)} (&lt; 5)؛ تقريب Chi-square قد لا يكون موثوقًا، ويُفضَّل Fisher exact للجداول 2×2 أو دمج فئات مبرر علميًا.</p>`;
   const csvRows = [['Chi-square', outcome, group, chi.n, `chi2=${fmt(chi.statistic)}`, `df=${chi.df}`, chi.p, '', `Cramers V=${fmt(chi.cramersV)}`]];
   let rCode = `# جدول تقاطعي وChi-square\ntab <- table(data$${rName(group)}, data$${rName(outcome)})\nprint(tab)\nchisq.test(tab, correct = FALSE)`;
+  // Fisher-Freeman-Halton for R x C tables: automatic primary test when any
+  // expected count is < 5 (chi-square approximation unreliable there).
+  let primaryP = chi.p, primaryName = 'Chi-square';
+  if (chi.minExpected < 5 && !(gLevels.length === 2 && oLevels.length === 2)) {
+    const fisherRxC = S.fisherExactRxC(table);
+    primaryP = fisherRxC.p; primaryName = fisherRxC.test;
+    html += `<p class="warn">أصغر عدد متوقع = ${fmt(chi.minExpected, 2)} (&lt; 5)؛ تقريب Chi-square قد لا يكون موثوقًا، لذا الاختبار الأساسي هو Fisher–Freeman–Halton.</p>
+      <p><strong>${esc(fisherRxC.test)}:</strong> ${pText(fisherRxC.p)} · Cramér V = ${fmt(chi.cramersV)}${methodNote(fisherRxC)}</p>` +
+      (fisherRxC.method === 'monte-carlo'
+        ? `<p class="warn">تنبيه: قيمة p تقدير Monte Carlo (B=${fisherRxC.simulations}، seed=${fisherRxC.seed}، MC SE≈${fisherRxC.mcSE.toExponential(2)}) وليست exact؛ أعيديها بالبذرة نفسها للتكرار، أو أكديها بـR ‏fisher.test عند النشر إن كانت قرب 0.05.</p>` : '');
+    csvRows.push([fisherRxC.test, outcome, group, chi.n, '', '', fisherRxC.p,
+      fisherRxC.methodLabel, `Cramers V=${fmt(chi.cramersV)}`]);
+    rCode += fisherRxC.method === 'monte-carlo'
+      ? `\nset.seed(${fisherRxC.seed})\nfisher.test(tab, simulate.p.value = TRUE, B = ${fisherRxC.simulations})  # Fisher-Freeman-Halton Monte Carlo كما في StatMed`
+      : `\nfisher.test(tab)  # Fisher-Freeman-Halton exact للجدول R x C`;
+  } else if (chi.minExpected < 5) {
+    html += `<p class="warn">أصغر عدد متوقع = ${fmt(chi.minExpected, 2)} (&lt; 5)؛ اعتمدي Fisher exact أدناه للجدول 2×2.</p>`;
+  }
   if (gLevels.length === 2 && oLevels.length === 2) {
     // event = last outcome level (e.g. 1, Yes, Treatment)
     const t2 = [[table[0][1], table[0][0]], [table[1][1], table[1][0]]];
@@ -1079,8 +1096,36 @@ function runCompareCategorical() {
     csvRows.push(['Fisher exact', outcome, group, chi.n, '', '', fisher.p,
       `OR=${fmt(eff.oddsRatio)} (95% CI ${fmtCI(eff.oddsRatioCI95)}); RR=${fmt(eff.riskRatio)} (95% CI ${fmtCI(eff.riskRatioCI95)})`, '']);
     rCode += `\nfisher.test(tab)  # للجدول 2x2`;
+    if (chi.minExpected < 5) { primaryP = fisher.p; primaryName = 'Fisher exact'; }
   }
-  html += `<p class="interp">${sigNote(chi.p)} النسب وفترات الثقة أهم للتفسير الإكلينيكي من قيمة p وحدها.</p>`;
+  // Post-hoc pairwise comparisons between group (row) levels after a
+  // significant omnibus test, Holm + Bonferroni adjusted as one family.
+  if (primaryP < 0.05 && gLevels.length > 2) {
+    const posthoc = S.categoricalPosthoc(table, gLevels.map(String), oLevels.map(String));
+    html += `<p><strong>Post-hoc — مقارنات زوجية بين مستويات ${esc(group)}</strong> (بعد ${esc(primaryName)} دال؛ ${posthoc.familySize} مقارنة، تصحيح Holm وBonferroni):</p>
+      <div class="table-scroll"><table class="table"><thead><tr><th>المقارنة</th><th>الاختبار</th><th>p الخام</th><th>p (Holm)</th><th>p (Bonferroni)</th><th>Cramér V</th><th>فروق النسب (نقطة مئوية)</th></tr></thead><tbody>` +
+      posthoc.comparisons.map((c) => `<tr><td><strong>${esc(c.pair[0])}</strong> مقابل <strong>${esc(c.pair[1])}</strong> (n=${c.n})</td>
+        <td>${esc(c.test)}</td><td class="num-cell">${pCell(c.p)}</td><td class="num-cell">${pCell(c.pHolm)}</td>
+        <td class="num-cell">${pCell(c.pBonferroni)}</td><td class="num-cell">${fmt(c.cramersV)}</td>
+        <td>${c.percentDifferences.map((d) => `${esc(d.category)}: ${fmt(d.percent1, 1)}% مقابل ${fmt(d.percent2, 1)}% (فرق ${fmt(d.difference, 1)})`).join('؛ ')}</td></tr>`).join('') +
+      `</tbody></table></div>
+      <p class="interp">اعتمدي p المصححة بـHolm للحكم على كل زوج؛ فروق النسب توضح اتجاه الفرق وحجمه، وCramér V حجم الأثر للجدول الزوجي.</p>`;
+    posthoc.comparisons.forEach((c) => csvRows.push([
+      `Post-hoc ${c.test}`, outcome, `${c.pair[0]} vs ${c.pair[1]}`, c.n,
+      c.statistic === null ? '' : `chi2=${fmt(c.statistic)}`,
+      c.df === null ? '' : `df=${c.df}`, c.p,
+      `Holm p=${c.pHolm}; Bonferroni p=${c.pBonferroni}; ${c.methodLabel}; ` +
+      c.percentDifferences.map((d) => `${d.category} diff=${fmt(d.difference, 1)}pp`).join('; '),
+      `Cramers V=${fmt(c.cramersV)}`]));
+    rCode += `\n# Post-hoc زوجي بين مستويات ${group} مع تصحيح Holm/Bonferroni\n` +
+      `pairs <- combn(rownames(tab), 2, simplify = FALSE)\n` +
+      `raw_p <- sapply(pairs, function(pr) {\n  sub <- tab[pr, , drop = FALSE]\n` +
+      `  if (any(chisq.test(sub, correct = FALSE)$expected < 5)) fisher.test(sub)$p.value\n` +
+      `  else chisq.test(sub, correct = FALSE)$p.value\n})\n` +
+      `data.frame(pair = sapply(pairs, paste, collapse = " vs "), raw_p,\n` +
+      `           holm = p.adjust(raw_p, "holm"), bonferroni = p.adjust(raw_p, "bonferroni"))`;
+  }
+  html += `<p class="interp">${sigNote(primaryP)} النسب وفترات الثقة أهم للتفسير الإكلينيكي من قيمة p وحدها.</p>`;
   addResult(`مقارنة ${outcome} حسب ${group} (نسب)`, html, csvRows, rCode, { type: 'compareCategorical', outcome, group });
 }
 function runMultiGroup() {
@@ -2232,7 +2277,7 @@ function spssScript() {
         add(`CROSSTABS /TABLES=${V(sp.group)} BY ${V(sp.outcome)}`,
             '  /STATISTICS=CHISQ PHI RISK',
             '  /CELLS=COUNT ROW COLUMN.',
-            spssComment('Fisher exact للجدول 2x2 يظهر مع Exact Tests عند توفرها؛ تحقق من إصدار/ترخيص SPSS'));
+            spssComment('Fisher-Freeman-Halton للجداول R x C يحتاج Exact Tests (أو Monte Carlo) عند توفرها في إصدار/ترخيص SPSS؛ المقارنات الزوجية post-hoc مع Holm/Bonferroni لا مقابل مباشر لها في CROSSTABS الأساسية: أعدها في R أو يدويًا من قيم p الخام'));
       } else if (sp.type === 'multiGroup') {
         const g = ensureHelper(sp.group), levels = distinctValues(sp.group);
         add(`ONEWAY ${V(sp.outcome)} BY ${g}`,
@@ -2465,7 +2510,7 @@ function exportPrivatePackage() {
 function exportR() { audit('exported', { kind: 'r-script-private' }); download('statmed-analysis.R', rScript(), 'text/plain;charset=utf-8'); }
 function methodsHTML() {
   return `<h2>Methods &amp; validation</h2>
-  <p>All computations ran locally in the browser with StatMed v${VERSION} (deterministic; no randomisation, bootstrap or permutation is used).
+  <p>All computations ran locally in the browser with StatMed v${VERSION} (deterministic except for the documented seeded Monte Carlo Fisher-Freeman-Halton fallback for very large R x C tables, whose seed, simulation count and MC error are reported with the result).
   Numeric variables are summarised as mean (sample SD, n−1), median [Q1–Q3] and range; categorical variables as n (%).
   Two-group numeric comparisons report Welch's t-test and Mann-Whitney U with effect sizes; proportions are compared with
   chi-square / Fisher's exact test with odds ratios, risk ratios and risk differences (95% CIs). Multi-group comparisons use

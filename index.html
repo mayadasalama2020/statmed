@@ -239,7 +239,7 @@
     <h2>5 · التحليلات الإحصائية <span class="en">Statistical analyses</span></h2>
     <p class="hint">اختاري حسب نوع الناتج وعدد المجموعات والتصميم (مستقل/مزدوج/متكرر)، ثم المتغيرات صراحة. كل تحليل يُضاف إلى النتائج والتقرير وCSV وسكربت R.</p>
     <details><summary>الاختبارات المدعومة فعليًا وما هو خارج النطاق</summary>
-      <p class="hint small"><strong>مدعوم:</strong> Welch t، Mann-Whitney، Chi-square، Fisher، OR/RR، ANOVA + Tukey HSD، Kruskal-Wallis + Dunn-Holm، two-way ANOVA (Type II)، ANCOVA، paired t، Wilcoxon، McNemar، Cochran Q، Friedman + Wilcoxon-Holm، repeated-measures ANOVA مع Mauchly/Greenhouse-Geisser، one-sample t/Wilcoxon، exact binomial، Pearson/Spearman، ROC/AUC (DeLong CI)، Cohen kappa، ICC، Bland-Altman، logistic/linear regression، Kaplan-Meier/log-rank، Cox (Efron)، Cronbach alpha.</p>
+      <p class="hint small"><strong>مدعوم:</strong> Welch t، Mann-Whitney، Chi-square، Fisher exact ‏(2×2 وR×C Fisher–Freeman–Halton مع Monte Carlo موثق عند الحاجة) وpost-hoc زوجي بـHolm/Bonferroni، OR/RR، ANOVA + Tukey HSD، Kruskal-Wallis + Dunn-Holm، two-way ANOVA (Type II)، ANCOVA، paired t، Wilcoxon، McNemar، Cochran Q، Friedman + Wilcoxon-Holm، repeated-measures ANOVA مع Mauchly/Greenhouse-Geisser، one-sample t/Wilcoxon، exact binomial، Pearson/Spearman، ROC/AUC (DeLong CI)، Cohen kappa، ICC، Bland-Altman، logistic/linear regression، Kaplan-Meier/log-rank، Cox (Efron)، Cronbach alpha.</p>
       <p class="hint small"><strong>خارج النطاق حاليًا:</strong> mixed-effects models، meta-analysis، multiple imputation، propensity scores، structural equation models، تحليلات جينومية/صور، و«كل الاختبارات» حرفيًا. اختيار الاختبار لا يغني عن بروتوكول الدراسة ومراجعة إحصائي.</p>
     </details>
     <label>نوع التحليل · Analysis type
@@ -382,7 +382,7 @@
   <section class="card" id="methods">
     <h2>المنهجية والتحقق <span class="en">Methods &amp; validation</span></h2>
     <div class="methods">
-      <p>كل الحسابات حتمية (deterministic) وتعمل محليًا: لا عشوائية ولا bootstrap/permutation في هذه النسخة.
+      <p>كل الحسابات تعمل محليًا وحتمية، باستثناء Fisher–Freeman–Halton Monte Carlo الموثق بالبذرة وعدد المحاكاة وخطأ Monte Carlo عند كبر جدول R×C عن حد التعداد الدقيق.
       الوصف الرقمي بـ mean وsample SD ‏(n−1) وmedian [Q1–Q3]؛ المقارنات بـ Welch t وMann-Whitney U،
       والنسب بـ Chi-square/Fisher exact مع OR وRR وفترات ثقة 95%، وأكثر من مجموعتين بـ ANOVA/Kruskal-Wallis،
       والارتباط بـ Pearson/Spearman، والمزدوج بـ paired t/Wilcoxon، والانحدار اللوجستي والخطي وCox proportional hazards (Efron ties)، إضافة إلى McNemar وCochran Q وFriedman وrepeated-measures ANOVA وtwo-way ANOVA وANCOVA وROC/AUC وkappa/ICC/Bland-Altman وpost-hoc مصحح، بمتنبئات يختارها المستخدم صراحة
