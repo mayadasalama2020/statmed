@@ -1,7 +1,7 @@
 # StatMed — Validation
 
 StatMed's statistics are **deterministic** (no randomness, bootstrap, or
-permutation anywhere in v1.2.1) and are tested against reference values from
+permutation anywhere in v1.2.2) and are tested against reference values from
 **R (base/stats)** and **scipy 1.11.4**, using published example datasets.
 This document records, per function/test: the reference source, the data, the
 expected value, StatMed's value, the tolerance, and pass/fail.
@@ -17,10 +17,12 @@ node tests/e2e.test.js          # 25 guided-workflow end-to-end checks
 node tests/pwa.test.js          # 13 manifest/service-worker/icon checks
 node tests/v12.test.js          # 105 Cox/catalog/charts/sample-size/Excel checks
 node tests/v121.test.js         # 30 exact-tests/kappa-CI/model-warning/p-format checks
+node tests/external-validation.test.js # 18 published-aggregate external checks
+node tests/v122.test.js         # 19 private R/SPSS package + privacy-separation checks
 ```
 
-Latest run (v1.2.1): **634 passed, 0 failed** across eight suites
-(144 + 41 + 20 + 256 + 25 + 13 + 105 + 30).
+Latest run (v1.2.2): **671 passed, 0 failed** across ten suites
+(144 + 41 + 20 + 256 + 25 + 13 + 105 + 30 + 18 + 19).
 Largest relative difference vs reference in the original validation suite:
 **1.46 × 10⁻³** (Wilcoxon normal-approximation p-value, see note †).
 Largest relative difference in the v1.2 suite: **4.75 × 10⁻⁷**.
@@ -102,6 +104,23 @@ SheetJS CDN under Apache-2.0 (`vendor/SHEETJS-LICENSE.txt`,
 precached by the service worker, so Excel works offline from the project
 folder. The single-file review HTML may fall back to the official CDN.
 
+## External validation against Kaggle-linked published research
+
+Full tables, paper/Kaggle/original-source links, differences, and verdicts are
+in [`EXTERNAL_VALIDATION.md`](EXTERNAL_VALIDATION.md). StatMed's own
+`stats.js` functions were used to recalculate results from the public data.
+
+| Published study | Data | Recalculated in StatMed | Verdict |
+|---|---:|---|---|
+| Patrício et al., *BMC Cancer* 2018, DOI 10.1186/s12885-017-3877-1 | Coimbra breast cancer, n=116 | Mann-Whitney for 9 variables, descriptives, ROC/Youden sensitivity and specificity | Matched within published rounding; paper Table 1 footnote says median (IQR), but only Age matches that format and the other rows match mean (SD) |
+| Chicco & Jurman, *BMC Medical Informatics and Decision Making* 2020, DOI 10.1186/s12911-020-1023-5 | Heart failure, n=299 | Median/mean/SD, Mann-Whitney, Pearson correlations with death | Matched within published rounding |
+| Dickson et al., *Hepatology* 1989, DOI 10.1002/hep.1840100102 | Mayo PBC, n=418; randomized subset n=312 | Kaplan-Meier, log-rank, five-variable Cox model | KM/log-rank matched; Cox coefficients close to the published Mayo formula, transcribed from documented secondary sources because the original full text was not opened |
+| Strack et al., *BioMed Research International* 2014, DOI 10.1155/2014/781670 | Diabetes 130-US Hospitals, 101,766 encounters; published cohort n=69,984 | Cohort reconstruction, readmission proportions, chi-square, risk difference/RR/OR | Direction and effect size close, but public-file counts and unadjusted p did not exactly reproduce the paper; not presented as a full match |
+
+The automated `tests/external-validation.test.js` suite contains 18 checks
+using only small published/derived aggregate counts. Patient-level datasets
+were not copied into the project.
+
 ## Unit tests (`tests/stats.test.js`, 144 checks)
 
 Reference values computed with scipy 1.11.4 (and closed-form numpy for
@@ -158,14 +177,23 @@ R script was verified logically/by inspection, not executed.
   SHA-256 of the original file (computed in-browser), rows before/after
   cleaning, every variable's definition, the full cleaning log, methods, and
   every analysis performed (not only the last one).
-- `analysis-plan.json` records all settings/choices; the R script repeats the
-  same cleaning and analyses on the original file.
+- `analysis-plan.json` records all settings/choices. The private local
+  re-analysis package contains R and SPSS code repeating the same cleaning
+  and analyses on the original file as far as each language permits, plus the
+  analysis plan and audit log. Code is not embedded in the shareable Word
+  report or results CSV.
 
 ## What is NOT yet verified
 
 - Generated R script execution (`Rscript` was not available in the build
   environment; syntax/logic fragments are tested, including `coxph`/`cox.zph`,
   ROC, charts and `pwr` sample-size code, but the script was not run).
+- Generated SPSS syntax execution (SPSS was not available in the build
+  environment; command generation and privacy separation are tested, but the
+  `.sps` file was not run in SPSS). Some SPSS counterparts are approximate or
+  manual and are labelled in the syntax: Dunn-Holm, unit extraction,
+  categorical mode imputation, Friedman Holm adjustment, Bland-Altman limits,
+  ROC cut-off PPV/NPV, Cox ties handling, and sample-size designs.
 - Excel parsing in a real Android browser (the vendored SheetJS 0.20.3 reader
   and a real multi-sheet fixture are tested in Node; downstream app logic is
   shared with CSV).
@@ -215,3 +243,30 @@ singular/collinear design, or events-per-variable <10 are flagged
 مع إحصائي» in the UI/report, CSV and R script; numbers remain visible for
 inspection only. p-values display to 3 decimals, 4 decimals between 0.04
 and 0.06, and <0.001 below 0.001; full precision is kept in CSV/plan.
+
+## v1.2.2 private re-analysis package (`tests/v122.test.js`, 19 checks)
+
+A synthetic Excel session with unit extraction, duplicate removal, median
+imputation, a clinical warning, Table 1 by group, Welch/Mann-Whitney,
+logistic regression, Cox regression, questionnaire domains/reverse scoring/
+prorating/cut-off/group comparison/domain correlations, two-means sample size
+and a boxplot was used to generate both scripts.
+
+- R checks: actual file/sheet, cleaning choices, variable conversion,
+  descriptives/Table 1, comparison, explicit logistic event and reference
+  level, Cox + `cox.zph`, questionnaire scores/domains/cut-off/group/
+  correlations, `pwr` sample size and chart code.
+- SPSS checks: `GET DATA` for the actual Excel file/sheet, variable/value
+  labels and levels, duplicate/median cleaning, descriptives/Table 1,
+  `T-TEST`/`NPAR TESTS`, dummy-coded `LOGISTIC REGRESSION`, `COXREG`,
+  questionnaire `COMPUTE` scores and `RELIABILITY`, chart command, and honest
+  sample-size/manual-step disclosures.
+- Privacy checks: neither script contains identifier analysis, a fake
+  `const`, or a raw sentinel data value; the private package contains exactly
+  R, SPSS, analysis-plan and audit-log files; the shareable Word report and
+  results CSV contain no R/SPSS code or private code filenames.
+- Static-app limit: the feature button cannot be hidden from someone who
+  opens the app link and no client-side password gate is claimed as security.
+  Session data/code remain local and are not uploaded or shown to another
+  person; only the person downloading on their own device receives their own
+  session package.

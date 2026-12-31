@@ -4,7 +4,7 @@ StatMed is a clean-room rebuild of a browser-based clinical-research data-analys
 tool. It runs **entirely in the browser with no server**: upload an Excel/CSV file,
 define variables, clean transparently, describe, run explicit statistical analyses,
 check questionnaire reliability, calculate sample size, and export a Word report,
-results CSV, cleaned data, a reproducible R script, and an analysis-plan JSON.
+results CSV, cleaned data, and a private local re-analysis package (R script, SPSS syntax, analysis-plan JSON and audit log).
 **Your data never leaves your device.**
 
 > نسخة مستقلة بهوية StatMed. في v1.1.0 دُمجت أفكار مختبرة من ريبو StatMed
@@ -97,8 +97,9 @@ No build step, no backend, no environment variables.
    alpha/power/allocation/dropout وone/two-sided حيث يناسب، والعدد لكل
    مجموعة والإجمالي بعد dropout. حجم عينة logistic غير مضمن لاختلاف صيغه.
 8. **قوائم إبلاغ مختصرة** STROBE/CONSORT/PRISMA/SAMPL تفاعلية (ليست النماذج الرسمية الكاملة).
-9. **تصدير**: تقرير Word ‏(.doc) بصيغة APA-style يجمع إعداد الدراسة والخطة والتنظيف والرسوم وكل التحليلات وحجم العينة، نتائج CSV، بيانات منظفة CSV، سكربت R صحيح، `analysis-plan.json`، وسجل تدقيق `audit-log.json` بلا قيم بيانات خام.
-10. **PWA قابلة للتثبيت** على Android والعمل دون اتصال بعد أول تحميل، وبيانات اصطناعية للتجربة وزر Start over. واجهة عربية/إنجليزية RTL متجاوبة.
+9. **تصدير قابل للمشاركة**: تقرير Word ‏(.doc) بصيغة APA-style يجمع إعداد الدراسة والخطة والتنظيف والرسوم وكل التحليلات وحجم العينة، نتائج CSV، وبيانات منظفة CSV. لا يحتوي التقرير أو CSV النتائج على أكواد إعادة التحليل.
+10. **حزمة إعادة التحليل الخاصة بي**: قسم منفصل ينزّل محليًا كود R ‏(`.R`) وكود SPSS ‏(`.sps`) و`analysis-plan.json` و`audit-log.json` للجلسة الحالية، لتعيد الباحثة التحليل بنفسها. تشمل الأكواد قراءة الملف/الشيت، تعريف المتغيرات، التنظيف المختار، الوصف/Table 1، التحليلات المنفذة، الاستبيان، حجم العينة والرسوم قدر الإمكان، مع تصريح بأي مقابل SPSS غير مباشر أو خطوة يدوية. لا تُرفع البيانات أو أكواد الجلسة إلى خادم. لأن التطبيق static بلا server أو حسابات، لا يمكن إخفاء زر الميزة نفسه عمن يفتح لينك التطبيق أو حمايته حماية حقيقية بكلمة سر داخل المتصفح؛ لذلك لا يوجد password gate مضلل. من يفتح اللينك يرى التطبيق دون بيانات أو جلسة شخص آخر، ولا يحصل على أكواد جلسة إلا من ينزّلها من جهازه.
+11. **PWA قابلة للتثبيت** على Android والعمل دون اتصال بعد أول تحميل، وبيانات اصطناعية للتجربة وزر Start over. واجهة عربية/إنجليزية RTL متجاوبة.
 
 ## التحقق · Validation
 
@@ -116,7 +117,9 @@ node tests/e2e.test.js          # 25 guided-workflow end-to-end checks
 node tests/pwa.test.js          # 13 manifest/service-worker/icon checks
 node tests/v12.test.js          # 105 Cox/catalog/charts/sample-size/Excel checks
 node tests/v121.test.js         # 30 exact-tests/kappa-CI/model-warning/p-format checks
-# المجموع: 634 اختبارًا
+node tests/external-validation.test.js # 18 published-aggregate external checks
+node tests/v122.test.js         # 19 private R/SPSS package + privacy-separation checks
+# المجموع: 671 اختبارًا
 ```
 
 ## حدود النسخة · Limitations
@@ -136,6 +139,7 @@ node tests/v121.test.js         # 30 exact-tests/kappa-CI/model-warning/p-format
   عند وجود ties)؛ للعينات الصغيرة جدًا بلا ties قد تختلف p قليلًا عن exact.
 - ملفات Excel الكبيرة جدًا قد تبطئ المتصفح؛ CSV أخف للملفات الضخمة.
 - التقرير بصيغة Word-compatible ‏(.doc HTML) يفتح في Word وLibreOffice.
+- أكواد R وSPSS المولدة لم تُشغّل فعليًا داخل R أو SPSS في بيئة البناء؛ اختُبر توليدها ومواصفاتها آليًا. بعض مقابلات SPSS تقريبية أو يدوية (مثل Dunn-Holm، استخراج الوحدات، تعويض منوال الفئات، Holm بعد Friedman، حدود Bland-Altman، وحجم العينة)، ويصرّح syntax بذلك.
 
 ## بنية المشروع · Project structure
 
@@ -164,3 +168,14 @@ README.md     هذا الملف
 - فترة ثقة Cohen kappa بصيغة Fleiss-Cohen-Everitt القياسية.
 - عرض p بأربعة أرقام عشرية قرب حدود الدلالة (0.04–0.06) فلا تظهر 0.0499
   على أنها 0.050.
+
+## v1.2.2
+
+- قسم منفصل «حزمة إعادة التحليل الخاصة بي» لتنزيل R وSPSS وanalysis plan
+  وaudit log محليًا من الجلسة الحالية.
+- مولّد SPSS syntax جديد مقابل للتحليلات المنفذة قدر الإمكان، مع تعليقات
+  عربية وتصريح بالخطوات اليدوية أو غياب مقابل مباشر.
+- تحسين سكربت R: ترميز حدث logistic صراحة، فئات مرجعية، درجات مجالات
+  الاستبيان وحدود القطع والمقارنات والارتباطات، وTable 1.
+- الأكواد لا تُضمّن في التقرير القابل للمشاركة أو CSV النتائج. لا password
+  gate؛ الخصوصية هنا أن بيانات/جلسة كل مستخدم تبقى على جهازه ولا تُرفع.

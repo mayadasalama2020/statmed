@@ -2,7 +2,7 @@
 /* StatMed — clinical research data analysis, entirely in the browser.
    No data is uploaded anywhere. Statistics: stats.js (window.StatMedStats). */
 const S = window.StatMedStats;
-const VERSION = '1.2.1';
+const VERSION = '1.2.2';
 const $ = (id) => document.getElementById(id);
 const esc = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const isMissing = (v) => v === null || v === undefined || (typeof v === 'string' && v.trim() === '') || (typeof v === 'number' && Number.isNaN(v));
@@ -684,8 +684,9 @@ abline(lm(${rName(col)} ~ ${rName(groupCol)}, data = data))`;
       n = rows().length;
       svg = lineChartSVG(`متوسط القياسات المتكررة (n=${n} صف)`, measureCols,
         [{ label: 'المتوسط · Mean', values: means }], 'المتوسط · Mean', paletteName);
-      rCode = `plot(c(${means.map((v) => v === null ? 'NA' : fmt(v, 6)).join(', ')}), type = "b", xaxt = "n", xlab = "Measurement", ylab = "Mean")
-axis(1, at = seq_along(c(${measureCols.map((c) => `"${c}"`).join(', ')})), labels = c(${measureCols.map((c) => `"${c}"`).join(', ')}))`;
+      rCode = `measure_means <- colMeans(data[, c(${measureCols.map((c) => `"${c}"`).join(', ')})], na.rm = TRUE)
+plot(measure_means, type = "b", xaxt = "n", xlab = "Measurement", ylab = "Mean")
+axis(1, at = seq_along(measure_means), labels = names(measure_means))`;
     }
   } catch (err) {
     $('chartBox').innerHTML = `<p class="warn">${esc(err.message || String(err))}</p>`;
@@ -1274,9 +1275,16 @@ function runRegression(logistic) {
   html += `<p class="interp">المعاملات ارتباطات معدّلة بالمتنبئات المختارة فقط، ولا تثبت سببية. ${logistic
     ? 'تحققي من عدد الأحداث لكل متنبئ ومن عدم وجود separation قبل التفسير.' : 'افحصي البواقي والخطية والقيم المؤثرة قبل التفسير.'}</p>`;
   const formula = `${rName(outcome)} ~ ${predictors.map((p) => ['categorical'].includes(state.varTypes[p]) || (state.varTypes[p] === 'binary' && rows().some((r) => !isMissing(r[p]) && toNum(r[p]) === null)) ? `factor(${rName(p)})` : rName(p)).join(' + ')}`;
+  const refLines = predictors.filter((p) => ['categorical'].includes(state.varTypes[p]) ||
+    (state.varTypes[p] === 'binary' && rows().some((r) => !isMissing(r[p]) && toNum(r[p]) === null)))
+    .map((p) => `data$${rName(p)} <- relevel(factor(data$${rName(p)}), ref = "${String(distinctValues(p)[0]).replace(/"/g, '')}")`);
+  const outcomeLine = logistic
+    ? `data$.statmed_outcome <- as.integer(as.character(data$${rName(outcome)}) == "${String(eventLevel).replace(/"/g, '')}")\n`
+    : '';
+  const rFormula = logistic ? formula.replace(new RegExp('^' + rName(outcome).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')), '.statmed_outcome') : formula;
   const rCode = logistic
-    ? `# انحدار لوجستي — الناتج الثنائي كما هو في الملف (تحققي من ترميز الحدث)${res.publication && !res.publication.publishableAsIs ? '\n# ⛔ ' + res.publication.banner : ''}\nmodel <- glm(${formula}, data = data, family = binomial)\nsummary(model)\nexp(cbind(OR = coef(model), confint(model)))`
-    : `# انحدار خطي\nmodel <- lm(${formula}, data = data)\nsummary(model)\nconfint(model)`;
+    ? `# انحدار لوجستي — الحدث: ${outcome} = ${eventLevel}${res.publication && !res.publication.publishableAsIs ? '\n# ⛔ ' + res.publication.banner : ''}\n${outcomeLine}${refLines.join('\n')}${refLines.length ? '\n' : ''}model <- glm(${rFormula}, data = data, family = binomial)\nsummary(model)\nexp(cbind(OR = coef(model), confint(model)))`
+    : `# انحدار خطي\n${refLines.join('\n')}${refLines.length ? '\n' : ''}model <- lm(${formula}, data = data)\nsummary(model)\nconfint(model)`;
   addResult(title, html, res.coefficients.map((c) => [
     logistic ? 'Logistic regression' : 'Linear regression', outcome, c.name, res.n,
     logistic ? `OR=${fmt(c.or)}` : `beta=${fmt(c.beta)}`, '', c.p, `95% CI ${fmtCI(c.ci95)}`, logistic && res.publication ? `${res.publication.status}; ${res.publication.banner}` : '']),
@@ -1316,7 +1324,7 @@ function runOneProportion() {
   addResult(`نسبة واحدة: ${col} = ${eventValue}`, html, [
     ['Exact binomial test', col, eventValue, r.n, `successes=${successes}`, '', r.p,
      `proportion=${fmt(r.proportion)}; Wilson 95% CI ${fmtCI(r.wilsonCI95)}; exact 95% CI ${fmtCI(r.clopperPearsonCI95)}`, `h=${fmt(r.cohenH)}`],
-  ], `# نسبة واحدة\nbinom.test(${successes}, ${vals.length}, p = ${p0})`,
+  ], `# نسبة واحدة\nbinom.test(sum(as.character(data$${rName(col)}) == "${eventValue.replace(/"/g, '')}", na.rm = TRUE), sum(!is.na(data$${rName(col)})), p = ${p0})`,
   { type: 'oneProportion', outcome: col, eventValue, p0 });
 }
 function runMcNemar() {
@@ -1380,9 +1388,9 @@ function runRepeated() {
     ['Friedman', cols.join('+'), '', fr.n, `chi2=${fmt(fr.statistic)}`, `df=${fr.df}`, fr.p, '', `Kendall W=${fmt(fr.kendallW)}`],
     ...fr.posthoc.map((x) => ['Friedman post-hoc Wilcoxon (Holm)', cols[x.pair[0]], cols[x.pair[1]], fr.n, `W+=${fmt(x.statistic, 1)}`, `z=${fmt(x.z)}`, x.pAdjusted, `unadjusted p=${x.p}; ${x.methodLabel || ''}`, `r=${fmt(x.rankBiserial)}`]),
   ];
-  const longCode = cols.map((c, i) => `data.frame(id = seq_len(nrow(data)), time = "${c}", y = data$${rName(c)})`).join(',\n  ');
+  const longCode = cols.map((c, i) => `data.frame(.statmed_case = seq_len(nrow(data)), time = "${c}", y = data$${rName(c)})`).join(',\n  ');
   addResult(`قياسات متكررة: ${cols.join('، ')}`, html, csvRows,
-    `# قياسات متكررة: تحويل لصيغة طويلة ثم RM-ANOVA وFriedman\nlong_data <- rbind(\n  ${longCode}\n)\nlong_data <- na.omit(long_data)\nsummary(aov(y ~ time + Error(id/time), data = long_data))\nfriedman.test(y ~ time | id, data = long_data)\n# Mauchly/Greenhouse-Geisser: افحصي نموذجًا مختلطًا أو حزمة afex عند الحاجة`,
+    `# قياسات متكررة: تحويل لصيغة طويلة ثم RM-ANOVA وFriedman\nlong_data <- rbind(\n  ${longCode}\n)\nlong_data <- na.omit(long_data)\nsummary(aov(y ~ time + Error(.statmed_case/time), data = long_data))\nfriedman.test(y ~ time | .statmed_case, data = long_data)\n# Mauchly/Greenhouse-Geisser: افحصي نموذجًا مختلطًا أو حزمة afex عند الحاجة`,
     { type: 'repeated', kind, measures: cols });
 }
 function runTwoWay() {
@@ -1543,7 +1551,7 @@ function runCox() {
     r.coefficients.map((c) => ['Cox proportional hazards (Efron)', timeCol, c.name, r.n,
       `HR=${fmt(c.hr)}`, `events=${r.events}`, c.p, `95% CI ${fmtCI(c.ci95)}; beta=${fmt(c.beta)}; SE=${fmt(c.se)}`,
       `concordance=${fmt(r.concordance)}; ${r.publication.status}; ${r.publication.banner}`]),
-    `# Cox proportional hazards (Efron ties)${r.publication && !r.publication.publishableAsIs ? '\n# ⛔ ' + r.publication.banner : ''}\nlibrary(survival)\ndata$.statmed_event <- as.integer(as.character(data$${rName(eventCol)}) == "${eventValue.replace(/"/g, '')}")\ncox_model <- coxph(Surv(${rName(timeCol)}, .statmed_event) ~ ${formulaTerms}, data = data, ties = "efron")\nsummary(cox_model)\ncox.zph(cox_model)  # فحص proportional hazards`,
+    `# Cox proportional hazards (Efron ties)${r.publication && !r.publication.publishableAsIs ? '\n# ⛔ ' + r.publication.banner : ''}\nlibrary(survival)\n${predictors.filter((p) => ['categorical'].includes(state.varTypes[p]) || (state.varTypes[p] === 'binary' && rows().some((row) => !isMissing(row[p]) && toNum(row[p]) === null))).map((p) => `data$${rName(p)} <- relevel(factor(data$${rName(p)}), ref = "${String(distinctValues(p)[0]).replace(/"/g, '')}")`).join('\n')}${predictors.some((p) => ['categorical'].includes(state.varTypes[p])) ? '\n' : ''}data$.statmed_event <- as.integer(as.character(data$${rName(eventCol)}) == "${eventValue.replace(/"/g, '')}")\ncox_model <- coxph(Surv(${rName(timeCol)}, .statmed_event) ~ ${formulaTerms}, data = data, ties = "efron")\nsummary(cox_model)\ncox.zph(cox_model)  # فحص proportional hazards`,
     { type: 'cox', time: timeCol, event: eventCol, eventValue, predictors });
 }
 
@@ -1679,7 +1687,10 @@ function runQuestionnaire() {
         (policy === 'prorate'
           ? `answered <- rowMeans(!is.na(items))\ntotal_score <- ifelse(answered >= ${minProp}, rowMeans(items, na.rm = TRUE) * ncol(items), NA)`
           : 'total_score <- rowSums(items)') +
-        domains.map((d) => `\n# مجال ${d.name}\npsych::alpha(items[, c(${d.items.map((h) => '"' + h + '"').join(', ')})])`).join('') };
+        domains.map((d, di) => `\n# مجال ${d.name}: الثبات والدرجة\npsych::alpha(items[, c(${d.items.map((h) => '"' + h + '"').join(', ')})])\ndomain_${di + 1}_score <- ${policy === 'prorate' ? `ifelse(rowMeans(!is.na(items[, c(${d.items.map((h) => '"' + h + '"').join(', ')})])) >= ${minProp}, rowMeans(items[, c(${d.items.map((h) => '"' + h + '"').join(', ')})], na.rm = TRUE) * ${d.items.length}, NA)` : `rowSums(items[, c(${d.items.map((h) => '"' + h + '"').join(', ')})])`}`).join('') +
+        cutoffs.map((c) => `\n# حد قطع اختاره المستخدم: مجموع الدرجة >= ${c}\ntable(total_score >= ${c}, useNA = "ifany"); mean(total_score >= ${c}, na.rm = TRUE) * 100`).join('') +
+        (groupCol ? `\n# مقارنة مجموع الدرجة حسب ${groupCol}\nt.test(total_score ~ data$${rName(groupCol)})\nwilcox.test(total_score ~ data$${rName(groupCol)}, exact = FALSE)` : '') +
+        (domains.length >= 2 ? `\n# ارتباطات درجات المجالات\ncor(cbind(${domains.map((d, di) => `domain_${di + 1}_score`).join(', ')}), use = "pairwise.complete.obs", method = "pearson")\ncor(cbind(${domains.map((d, di) => `domain_${di + 1}_score`).join(', ')}), use = "pairwise.complete.obs", method = "spearman")` : '') };
     $('questBox').innerHTML = `<article class="result"><h4>ثبات ودرجات الاستبيان</h4>${html}</article>`;
     audit('questionnaire_run', { items: allItems, domains: domains.map((d) => d.name),
       missingPolicy: policy, cutoffs, group: groupCol || null });
@@ -1887,7 +1898,9 @@ function rScript() {
   const isExcel = /\.(xlsx|xls)$/i.test(state.fileName);
   const lines = [];
   lines.push('# ============================================================');
-  lines.push('# سكربت R يعيد تحليل StatMed على الملف الأصلي');
+  lines.push('# سكربت R خاص يعيد تحليل StatMed على الملف الأصلي');
+  lines.push('# يُولد محليًا من جلسة المستخدم، ولا يُضمّن في التقرير القابل للمشاركة أو CSV النتائج.');
+  lines.push('# لم يُشغّل هذا السكربت داخل R أثناء بناء StatMed؛ راجع المسار وأسماء الأعمدة قبل التشغيل.');
   lines.push(`# الملف: ${state.fileName} — الشيت: ${state.sheetName}`);
   lines.push(`# StatMed v${VERSION} — ${new Date().toISOString().slice(0, 10)}`);
   if (state.sha256) lines.push(`# SHA-256 للملف الأصلي: ${state.sha256}`);
@@ -1901,10 +1914,10 @@ function rScript() {
   lines.push('# 2) قراءة الملف الأصلي');
   if (isExcel) {
     lines.push('library(readxl)');
-    lines.push(`data <- read_excel("${state.fileName}", sheet = "${state.sheetName}")`);
+    lines.push(`data <- read_excel("${String(state.fileName).replace(/"/g, '')}", sheet = "${String(state.sheetName).replace(/"/g, '')}")`);
   } else {
     lines.push('library(readr)');
-    lines.push(`data <- read_csv("${state.fileName}", show_col_types = FALSE)`);
+    lines.push(`data <- read_csv("${String(state.fileName).replace(/"/g, '')}", show_col_types = FALSE)`);
   }
   lines.push('data <- as.data.frame(data)');
   lines.push('');
@@ -1942,14 +1955,25 @@ function rScript() {
     }
   } else lines.push('# القيم المفقودة تُركت كما هي؛ كل تحليل يستخدم الحالات المكتملة لمتغيراته');
   lines.push('');
-  lines.push('# 4) تعريف المتغيرات (identifier مستبعد من التحليل)');
-  for (const h of state.headers) lines.push(`# ${h}: ${state.varTypes[h]}`);
+  lines.push('# 4) تعريف المتغيرات (أعمدة identifier/ignore مستبعدة من كل التحليلات)');
+  for (const h of analysable()) lines.push(`# ${h}: ${state.varTypes[h]}`);
+  for (const h of colsOfType(['numeric', 'ordinal']))
+    lines.push(`data$${rName(h)} <- suppressWarnings(as.numeric(data$${rName(h)}))`);
+  for (const h of colsOfType(['categorical']))
+    lines.push(`data$${rName(h)} <- factor(data$${rName(h)})`);
   lines.push('');
-  lines.push('# 5) الوصف');
+  lines.push('# 5) الوصف وTable 1');
   for (const h of colsOfType(['numeric', 'ordinal']))
     lines.push(`summary(data$${rName(h)}); sd(data$${rName(h)}, na.rm = TRUE)  # SD للعينة (n-1)`);
   for (const h of colsOfType(['categorical', 'binary']))
     lines.push(`table(data$${rName(h)}, useNA = "ifany"); prop.table(table(data$${rName(h)})) * 100`);
+  if (state.table1Group) {
+    lines.push(`# Table 1 حسب ${state.table1Group}`);
+    for (const h of colsOfType(['numeric', 'ordinal']).filter((x) => x !== state.table1Group))
+      lines.push(`tapply(data$${rName(h)}, data$${rName(state.table1Group)}, function(x) c(n = sum(!is.na(x)), mean = mean(x, na.rm = TRUE), sd = sd(x, na.rm = TRUE), median = median(x, na.rm = TRUE), q1 = quantile(x, 0.25, na.rm = TRUE), q3 = quantile(x, 0.75, na.rm = TRUE)))`);
+    for (const h of colsOfType(['categorical', 'binary']).filter((x) => x !== state.table1Group))
+      lines.push(`table(data$${rName(h)}, data$${rName(state.table1Group)}, useNA = "ifany"); prop.table(table(data$${rName(h)}, data$${rName(state.table1Group)}), margin = 2) * 100`);
+  }
   lines.push('');
   lines.push('# 6) التحليلات المنفذة');
   if (!state.analyses.length && !state.quest) lines.push('# لم تُنفذ تحليلات بعد');
@@ -1970,7 +1994,475 @@ function rScript() {
   lines.push('# ملحوظة: راجعي النتائج مقابل بروتوكول الدراسة قبل النشر.');
   return lines.join('\n');
 }
-function exportR() { audit('exported', { kind: 'r-script' }); download('statmed-analysis.R', rScript(), 'text/plain;charset=utf-8'); }
+
+/* ---------- Private re-analysis code package (R + SPSS) ----------
+   Generated locally from the current session only. These scripts are NOT
+   embedded in the shareable Word report or results CSV. A static app has
+   no accounts/server, so the feature button itself cannot be hidden from
+   anyone who opens the app link; another person's session code/data are
+   never uploaded or shown, and only the person who downloads on their own
+   device receives their own session scripts. No password gate is added,
+   because client-side password checks would not provide real security. */
+const spssQuote = (v) => "'" + String(v == null ? '' : v).replace(/'/g, "''") + "'";
+const spssComment = (v) => '* ' + String(v == null ? '' : v).replace(/\s*\n\s*/g, ' ').replace(/\.$/, '') + '.';
+function spssNameMap() {
+  const reserved = new Set(['ALL','AND','BY','EQ','GE','GT','LE','LT','NE','NOT','OR','TO','WITH',
+    'DATA','FILE','VARIABLES','VALUE','LABELS','COMPUTE','EXECUTE','SELECT','IF','DO','END']);
+  const map = {}, used = new Set();
+  for (const h of analysable()) {
+    let base = String(h).normalize('NFKD').replace(/[^\w]/g, '_').replace(/_+/g, '_')
+      .replace(/^_+|_+$/g, '') || 'variable';
+    if (/^\d/.test(base)) base = 'v_' + base;
+    base = base.slice(0, 58);
+    let name = base, i = 2;
+    while (used.has(name.toLowerCase()) || reserved.has(name.toUpperCase())) name = `${base}_${i++}`;
+    used.add(name.toLowerCase());
+    map[h] = name;
+  }
+  return map;
+}
+function spssIsNumericColumn(col) {
+  const vals = colValues(col).filter((v) => !isMissing(v));
+  return vals.length > 0 && vals.every((v) => toNum(v) !== null);
+}
+function spssValue(v) {
+  return (typeof v === 'number' || (typeof v === 'string' && v.trim() !== '' && toNum(v) !== null))
+    ? String(toNum(v)) : spssQuote(v);
+}
+function spssScript() {
+  const names = spssNameMap();
+  const V = (col) => names[col] || String(col).replace(/[^\w]/g, '_');
+  const isExcel = /\.(xlsx|xls)$/i.test(state.fileName);
+  const lines = [];
+  const add = (...xs) => xs.forEach((x) => lines.push(x));
+  const created = new Set();
+  const helperFor = (col) => 'smc_' + V(col);
+  const ensureHelper = (col) => {
+    const helper = helperFor(col);
+    if (!created.has(helper)) {
+      created.add(helper);
+      const levels = distinctValues(col);
+      add(spssComment(`ترميز رقمي مؤقت لمتغير ${col} لاستخدامه في أوامر SPSS التي تحتاج مجموعات رقمية`));
+      add(`COMPUTE ${helper} = $SYSMIS.`);
+      levels.forEach((lv, i) => add(`IF (${V(col)} = ${spssValue(lv)}) ${helper} = ${i + 1}.`));
+      add(`VARIABLE LABELS ${helper} ${spssQuote(col + ' (numeric code)')}.`);
+      if (levels.length) add(`VALUE LABELS ${helper} ${levels.map((lv, i) => `${i + 1} ${spssQuote(lv)}`).join(' ')}.`);
+      add('EXECUTE.', '');
+    }
+    return helper;
+  };
+  const eventHelper = (col, eventValue) => {
+    const helper = ('sme_' + V(col) + '_' + String(eventValue).replace(/[^\w]/g, '_')).slice(0, 62);
+    if (!created.has(helper)) {
+      created.add(helper);
+      add(spssComment(`مؤشر حدث: 1 عندما ${col} = ${eventValue}، و0 لغيره غير المفقود`));
+      add(`COMPUTE ${helper} = $SYSMIS.`);
+      add(`IF (NOT MISSING(${V(col)})) ${helper} = (${V(col)} = ${spssValue(eventValue)}).`);
+      add(`VARIABLE LABELS ${helper} ${spssQuote(col + ' = ' + eventValue + ' (event indicator)')}.`);
+      add(`VALUE LABELS ${helper} 0 'No / censored' 1 'Yes / event'.`, 'EXECUTE.', '');
+    }
+    return helper;
+  };
+  const predictorTerms = (predictors) => {
+    const terms = [];
+    for (const col of predictors) {
+      const type = state.varTypes[col];
+      if (['numeric', 'ordinal'].includes(type) || (type === 'binary' && spssIsNumericColumn(col))) {
+        terms.push(V(col));
+      } else {
+        const levels = distinctValues(col);
+        add(spssComment(`متغيرات صورية dummy لـ ${col}؛ الفئة المرجعية: ${levels[0]}`));
+        levels.slice(1).forEach((lv, i) => {
+          const dummy = (`smd_${V(col)}_${i + 1}`).slice(0, 62);
+          if (!created.has(dummy)) {
+            created.add(dummy);
+            add(`COMPUTE ${dummy} = $SYSMIS.`);
+            add(`IF (NOT MISSING(${V(col)})) ${dummy} = (${V(col)} = ${spssValue(lv)}).`);
+            add(`VARIABLE LABELS ${dummy} ${spssQuote(`${col} = ${lv} (ref: ${levels[0]})`)}.`);
+          }
+          terms.push(dummy);
+        });
+        add('EXECUTE.');
+      }
+    }
+    return terms;
+  };
+
+  add('* ============================================================.',
+      '* StatMed private SPSS syntax — إعادة تحليل الجلسة الحالية.',
+      spssComment(`الملف: ${state.fileName} — الشيت: ${state.sheetName}`),
+      `* StatMed v${VERSION} — ${new Date().toISOString().slice(0, 10)}.`);
+  if (state.sha256) add(`* SHA-256 للملف الأصلي: ${state.sha256}.`);
+  add('* هذا الملف يُولد محليًا من جلسة المستخدم ولا يُرفع إلى خادم.',
+      '* لم يُشغّل هذا syntax داخل SPSS أثناء بناء StatMed؛ راجع أسماء المتغيرات والمسار قبل التشغيل.',
+      '* ============================================================.', '',
+      '* 1) قراءة الملف الأصلي. عدّل المسار الكامل عند الحاجة.');
+  if (isExcel) {
+    add('GET DATA',
+        '  /TYPE=XLSX',
+        `  /FILE=${spssQuote(state.fileName)}`,
+        `  /SHEET=name ${spssQuote(state.sheetName)}`,
+        '  /CELLRANGE=FULL',
+        '  /READNAMES=ON',
+        '  /DATATYPEMIN PERCENTAGE=95.0',
+        '  /HIDDEN IGNORE=YES.',
+        'EXECUTE.',
+        spssComment('إذا غيّر SPSS اسم عمود أصلي ليتوافق مع قواعده، أعد تسميته يدويًا إلى الاسم المستخدم أدناه قبل المتابعة'));
+  } else {
+    const formats = state.headers.map((h, i) => {
+      if (!names[h]) return `sm_excluded_${i + 1} A128`;
+      const numeric = ['numeric', 'ordinal'].includes(state.varTypes[h]) ||
+        (['binary', 'categorical'].includes(state.varTypes[h]) && spssIsNumericColumn(h));
+      return `${names[h]} ${numeric ? 'F12.4' : 'A128'}`;
+    });
+    add(spssComment('يفترض الأمر فاصلة , كفاصل؛ غيّر DELIMITERS إذا كان ملفك يستخدم فاصلة منقوطة أو Tab'),
+        'GET DATA',
+        '  /TYPE=TXT',
+        `  /FILE=${spssQuote(state.fileName)}`,
+        "  /ENCODING='UTF8'",
+        '  /DELCASE=LINE',
+        '  /DELIMITERS=","',
+        '  /QUALIFIER=\'"\'',
+        '  /ARRANGEMENT=DELIMITED',
+        '  /FIRSTCASE=2',
+        '  /IMPORTCASE=ALL',
+        `  /VARIABLES=${formats.join(' ')}.`,
+        'EXECUTE.');
+  }
+  add('', '* 2) تعريف المتغيرات. أعمدة identifier/ignore مستبعدة من كل التحليلات التالية.');
+  for (const h of analysable()) {
+    add(`VARIABLE LABELS ${V(h)} ${spssQuote(h + ' (' + state.varTypes[h] + ')')}.`);
+    const level = ['numeric'].includes(state.varTypes[h]) ? 'SCALE'
+      : state.varTypes[h] === 'ordinal' ? 'ORDINAL' : 'NOMINAL';
+    add(`VARIABLE LEVEL ${V(h)} (${level}).`);
+    if (['categorical', 'binary'].includes(state.varTypes[h])) {
+      const levels = distinctValues(h);
+      if (levels.length && levels.length <= 50)
+        add(`VALUE LABELS ${V(h)} ${levels.map((lv) => `${spssValue(lv)} ${spssQuote(lv)}`).join(' ')}.`);
+    }
+  }
+  add('', '* 3) خطوات التنظيف كما اختيرت في StatMed.');
+  const stringCols = analysable().filter((h) => !spssIsNumericColumn(h));
+  if (stringCols.length) {
+    add(spssComment('توحيد مسافات النصوص في المتغيرات النصية القابلة للتحليل'));
+    stringCols.forEach((h) => add(`COMPUTE ${V(h)} = LTRIM(RTRIM(${V(h)})).`));
+    add('EXECUTE.');
+  }
+  if (state.cleanOptions.extractUnits) {
+    add(spssComment('استخراج الوحدات كان مفعّلًا في StatMed. لا يوجد مقابل SPSS مباشر آمن لكل صيغ رقم+وحدة؛ راجع القيم النصية يدويًا أو استخدم البيانات المنظفة المصدّرة، ولا تحوّل التواريخ أو النطاقات أو الأكواد الغامضة'));
+  }
+  const numericCols = analysable().filter((h) => ['numeric', 'ordinal'].includes(state.varTypes[h]));
+  if (numericCols.length) {
+    add(spssComment('تحويل الأعمدة الرقمية المكتوبة كنص إلى أرقام عند الإمكان؛ راجع تحذيرات SPSS للقيم غير الرقمية'));
+    numericCols.forEach((h) => add(`ALTER TYPE ${V(h)} (F12.4).`));
+    add('EXECUTE.');
+  }
+  if (state.clinicalWarnings.length) {
+    add(spssComment('تنبيهات معقولية إكلينيكية ظهرت في StatMed (تحذير فقط، دون تعديل البيانات)'));
+    state.clinicalWarnings.forEach((w) =>
+      add(spssComment(`${w.column}: ${w.outOfRangeCount} قيمة خارج ${w.min}-${w.max} ${w.unit || ''}`)));
+  }
+  if (analysable().length) {
+    const numericAnalysable = analysable().filter((h) => spssIsNumericColumn(h));
+    const stringAnalysable = analysable().filter((h) => !spssIsNumericColumn(h));
+    const emptyParts = [];
+    if (numericAnalysable.length) emptyParts.push(`NMISS(${numericAnalysable.map(V).join(', ')}) = ${numericAnalysable.length}`);
+    stringAnalysable.forEach((h) => emptyParts.push(`${V(h)} = ''`));
+    if (emptyParts.length) {
+      add(spssComment('حذف الصفوف الفارغة تمامًا في الأعمدة القابلة للتحليل'),
+          `SELECT IF NOT (${emptyParts.join(' AND ')}).`, 'EXECUTE.');
+    }
+  }
+  if (state.cleanOptions.duplicates === 'remove' && analysable().length) {
+    add(spssComment('حذف الصفوف المكررة في الأعمدة القابلة للتحليل. ملحوظة: StatMed يقارن كل أعمدة الملف، بينما هذا الأمر يستبعد identifier عمدًا؛ راجع الصفوف التي تختلف في المعرّف فقط'),
+        `SORT CASES BY ${analysable().map(V).join(' ')}.`,
+        `MATCH FILES /FILE=* /BY ${analysable().map(V).join(' ')} /FIRST=sm_primary /LAST=sm_last.`,
+        'SELECT IF sm_primary = 1.', 'EXECUTE.');
+  } else add(spssComment('الصفوف المكررة أُبقيت باختيار المستخدم'));
+  const miss = state.cleanOptions.missing;
+  if (miss === 'drop' && analysable().length) {
+    const numericAnalysable = analysable().filter((h) => spssIsNumericColumn(h));
+    const stringAnalysable = analysable().filter((h) => !spssIsNumericColumn(h));
+    const parts = [];
+    if (numericAnalysable.length) parts.push(`NMISS(${numericAnalysable.map(V).join(', ')}) = 0`);
+    stringAnalysable.forEach((h) => parts.push(`${V(h)} <> ''`));
+    add(spssComment('حذف الصفوف ذات القيم المفقودة في الأعمدة القابلة للتحليل'),
+        `SELECT IF (${parts.join(' AND ')}).`, 'EXECUTE.');
+  } else if (miss === 'median' || miss === 'mean') {
+    add(spssComment(`تعويض القيم المفقودة الرقمية بـ ${miss === 'median' ? 'الوسيط' : 'المتوسط'} كما في StatMed`));
+    numericCols.forEach((h) =>
+      add(`RMV /${V(h)}=${miss === 'median' ? 'MEDIAN' : 'SMEAN'}(${V(h)}).`));
+    if (analysable().some((h) => !['numeric', 'ordinal'].includes(state.varTypes[h])))
+      add(spssComment('تعويض الفئات بالمنوال في StatMed يحتاج خطوة يدوية في SPSS بعد فحص التكرارات؛ لم تُدمج قيمة منوال من البيانات في هذا الملف'));
+    add('EXECUTE.');
+  } else add(spssComment('القيم المفقودة تُركت كما هي؛ كل تحليل يستخدم الحالات المكتملة لمتغيراته'));
+
+  add('', '* 4) الوصف وTable 1.');
+  if (numericCols.length) {
+    add(`DESCRIPTIVES VARIABLES=${numericCols.map(V).join(' ')}`,
+        '  /STATISTICS=MEAN STDDEV MIN MAX.',
+        `EXAMINE VARIABLES=${numericCols.map(V).join(' ')}`,
+        '  /PLOT=NONE /STATISTICS=DESCRIPTIVES /MISSING=LISTWISE /NOTOTAL.');
+  }
+  const catCols = colsOfType(['categorical', 'binary']);
+  if (catCols.length) add(`FREQUENCIES VARIABLES=${catCols.map(V).join(' ')} /ORDER=ANALYSIS.`);
+  if (state.table1Group && names[state.table1Group]) {
+    const g = state.table1Group;
+    add(spssComment(`Table 1 حسب ${g}`));
+    const tableNumeric = numericCols.filter((h) => h !== g);
+    if (tableNumeric.length)
+      add(`MEANS TABLES=${tableNumeric.map(V).join(' ')} BY ${V(g)}`,
+          '  /CELLS=MEAN STDDEV MEDIAN COUNT.');
+    catCols.filter((h) => h !== g).forEach((h) =>
+      add(`CROSSTABS /TABLES=${V(h)} BY ${V(g)} /CELLS=COUNT COLUMN.`));
+  }
+
+  add('', '* 5) التحليلات المنفذة في الجلسة.');
+  if (!state.analyses.length && !state.quest) add(spssComment('لم تُنفذ تحليلات بعد'));
+  state.analyses.forEach((a, i) => {
+    add('', spssComment(`${i + 1}. ${a.title}`));
+    const sp = a.spec || {};
+    try {
+      if (sp.type === 'compareNumeric') {
+        const g = ensureHelper(sp.group), levels = distinctValues(sp.group);
+        add(`T-TEST GROUPS=${g}(1 ${levels.length}) /VARIABLES=${V(sp.outcome)} /CRITERIA=CI(.95).`,
+            `NPAR TESTS /M-W=${V(sp.outcome)} BY ${g}(1 ${levels.length}) /MISSING ANALYSIS.`,
+            spssComment('SPSS يعرض Mann-Whitney بالتقريب الطبيعي عادة؛ راجع طريقة exact/approximate التي صرّح بها StatMed في النتيجة'));
+      } else if (sp.type === 'compareCategorical') {
+        add(`CROSSTABS /TABLES=${V(sp.group)} BY ${V(sp.outcome)}`,
+            '  /STATISTICS=CHISQ PHI RISK',
+            '  /CELLS=COUNT ROW COLUMN.',
+            spssComment('Fisher exact للجدول 2x2 يظهر مع Exact Tests عند توفرها؛ تحقق من إصدار/ترخيص SPSS'));
+      } else if (sp.type === 'multiGroup') {
+        const g = ensureHelper(sp.group), levels = distinctValues(sp.group);
+        add(`ONEWAY ${V(sp.outcome)} BY ${g}`,
+            '  /STATISTICS DESCRIPTIVES HOMOGENEITY',
+            '  /POSTHOC=TUKEY ALPHA(0.05).',
+            `NPAR TESTS /K-W=${V(sp.outcome)} BY ${g}(1 ${levels.length}) /MISSING ANALYSIS.`,
+            spssComment('Dunn-Holm post-hoc لا يوجد له مقابل مباشر في أوامر SPSS الأساسية؛ أعد حسابه في R أو يدويًا مع تصحيح Holm'));
+      } else if (sp.type === 'correlation') {
+        add(`CORRELATIONS /VARIABLES=${V(sp.x)} ${V(sp.y)} /PRINT=TWOTAIL SIG /MISSING=PAIRWISE.`,
+            `NONPAR CORR /VARIABLES=${V(sp.x)} ${V(sp.y)} /PRINT=SPEARMAN TWOTAIL /MISSING=PAIRWISE.`);
+      } else if (sp.type === 'paired') {
+        add(`T-TEST PAIRS=${V(sp.after)} WITH ${V(sp.before)} (PAIRED) /CRITERIA=CI(.95).`,
+            `NPAR TESTS /WILCOXON=${V(sp.after)} WITH ${V(sp.before)} (PAIRED) /MISSING ANALYSIS.`,
+            spssComment('راجع تصريح StatMed عن exact مقابل التقريب الطبيعي في Wilcoxon'));
+      } else if (sp.type === 'survival') {
+        const ev = eventHelper(sp.event, sp.eventValue);
+        if (sp.group) {
+          const g = ensureHelper(sp.group);
+          add(`KM ${V(sp.time)} BY ${g} /STATUS=${ev}(1) /PRINT TABLE /PLOT SURVIVAL /TEST LOGRANK.`);
+        } else add(`KM ${V(sp.time)} /STATUS=${ev}(1) /PRINT TABLE /PLOT SURVIVAL.`);
+      } else if (sp.type === 'logistic') {
+        const ev = eventHelper(sp.outcome, sp.eventLevel);
+        const terms = predictorTerms(sp.predictors || []);
+        add(spssComment(`الحدث: ${sp.outcome} = ${sp.eventLevel}. ترميز الفئات المرجعية بالمتغيرات الصورية أدناه`),
+            `LOGISTIC REGRESSION VARIABLES ${ev}`,
+            `  /METHOD=ENTER ${terms.join(' ')}`,
+            '  /PRINT=CI(95) GOODFIT',
+            '  /CRITERIA=PIN(.05) POUT(.10) ITERATE(20) CUT(.5).',
+            spssComment('إذا ظهر تحذير separation أو عدم تقارب أو EPV<10 في StatMed فلا تنشر النموذج كما هو؛ راجعه مع إحصائي'));
+      } else if (sp.type === 'linear') {
+        const terms = predictorTerms(sp.predictors || []);
+        add('REGRESSION /MISSING LISTWISE',
+            `  /DEPENDENT ${V(sp.outcome)}`,
+            `  /METHOD=ENTER ${terms.join(' ')}`,
+            '  /STATISTICS COEFF OUTS CI(95) R ANOVA.');
+      } else if (sp.type === 'oneSample') {
+        add(`T-TEST /TESTVAL=${sp.mu} /VARIABLES=${V(sp.outcome)} /CRITERIA=CI(.95).`);
+        if (!created.has('sm_reference_value')) {
+          created.add('sm_reference_value');
+          add(`COMPUTE sm_reference_value = ${sp.mu}.`, 'EXECUTE.');
+        }
+        add(`NPAR TESTS /WILCOXON=${V(sp.outcome)} WITH sm_reference_value (PAIRED) /MISSING ANALYSIS.`,
+            spssComment('راجع تصريح StatMed عن exact مقابل التقريب الطبيعي في Wilcoxon'));
+      } else if (sp.type === 'oneProportion') {
+        const ev = eventHelper(sp.outcome, sp.eventValue);
+        add(`FREQUENCIES VARIABLES=${ev} /ORDER=ANALYSIS.`,
+            `NPAR TESTS /BINOMIAL(${sp.p0})=${ev}(1) /MISSING ANALYSIS.`);
+      } else if (sp.type === 'mcnemar') {
+        add(`CROSSTABS /TABLES=${V(sp.before)} BY ${V(sp.after)} /STATISTICS=MCNEMAR /CELLS=COUNT.`,
+            spssComment('McNemar exact في StatMed يقابل اختبار binomial على الأزواج المختلفة؛ تحقق من Exact Tests في SPSS عند الحاجة'));
+      } else if (sp.type === 'repeated' && sp.kind === 'binary') {
+        const evs = (sp.measures || []).map((c) => eventHelper(c, sp.eventValue || '1'));
+        add(`NPAR TESTS /COCHRAN=${evs.join(' ')} /MISSING ANALYSIS.`);
+      } else if (sp.type === 'repeated') {
+        const measures = sp.measures || [];
+        add('GLM ' + measures.map(V).join(' '),
+            `  /WSFACTOR=time ${measures.length} Polynomial`,
+            '  /MEASURE=outcome',
+            '  /PRINT=DESCRIPTIVE ETASQ',
+            '  /WSDESIGN=time.',
+            `NPAR TESTS /FRIEDMAN=${measures.map(V).join(' ')} /MISSING ANALYSIS.`);
+        for (let x = 0; x < measures.length; x++) for (let y = x + 1; y < measures.length; y++)
+          add(`NPAR TESTS /WILCOXON=${V(measures[y])} WITH ${V(measures[x])} (PAIRED) /MISSING ANALYSIS.`);
+        add(spssComment('طبّق تصحيح Holm يدويًا على قيم p الزوجية بعد Friedman كما فعل StatMed'));
+      } else if (sp.type === 'twoWay') {
+        const ga = ensureHelper(sp.factorA), gb = ensureHelper(sp.factorB);
+        add(`UNIANOVA ${V(sp.outcome)} BY ${ga} ${gb}`,
+            '  /METHOD=SSTYPE(2)',
+            '  /PRINT=DESCRIPTIVE ETASQ',
+            `  /DESIGN=${ga} ${gb} ${ga}*${gb}.`);
+      } else if (sp.type === 'ancova') {
+        const g = ensureHelper(sp.group);
+        add(`UNIANOVA ${V(sp.outcome)} BY ${g} WITH ${V(sp.covariate)}`,
+            '  /METHOD=SSTYPE(3)',
+            '  /PRINT=DESCRIPTIVE ETASQ PARAMETER',
+            `  /EMMEANS=TABLES(${g}) WITH(${V(sp.covariate)}=MEAN) COMPARE ADJ(BONFERRONI)`,
+            `  /DESIGN=${g} ${V(sp.covariate)}.`,
+            spssComment('فحص تجانس الميول'),
+            `UNIANOVA ${V(sp.outcome)} BY ${g} WITH ${V(sp.covariate)}`,
+            `  /DESIGN=${g} ${V(sp.covariate)} ${g}*${V(sp.covariate)}.`);
+      } else if (sp.type === 'roc') {
+        const ev = eventHelper(sp.outcome, sp.eventValue);
+        add(`ROC ${V(sp.score)} BY ${ev} (1)`,
+            '  /PLOT=CURVE(REFERENCE)',
+            '  /PRINT=SE COORDINATES',
+            '  /CRITERIA=CUTOFF(INCLUDE) TESTPOS(LARGE) DISTRIBUTION(FREE) CI(95).',
+            spssComment(sp.cutoff === null || sp.cutoff === undefined
+              ? 'لم يختر المستخدم cut-off؛ Youden في StatMed اقتراح فقط ويحتاج تحققًا سريريًا/خارجيًا'
+              : `عند cut-off المختار ${sp.cutoff} اقرأ sensitivity/specificity من جدول Coordinates؛ PPV/NPV تعتمد على الانتشار وتحتاج حسابًا يدويًا من جدول 2x2`));
+      } else if (sp.type === 'agreement' && sp.kind === 'kappa') {
+        add(`CROSSTABS /TABLES=${V(sp.a)} BY ${V(sp.b)} /STATISTICS=KAPPA /CELLS=COUNT.`,
+            spssComment('فترة ثقة kappa في StatMed بصيغة Fleiss-Cohen-Everitt؛ قد تختلف طريقة عرض SE/CI في SPSS'));
+      } else if (sp.type === 'agreement' && sp.kind === 'icc') {
+        add(`RELIABILITY /VARIABLES=${(sp.raters || []).map(V).join(' ')}`,
+            "  /SCALE('ICC') ALL /MODEL=ALPHA",
+            '  /ICC=MODEL(TWOWAY) TYPE(ABSOLUTE) CIN=95 TESTVAL=0.');
+      } else if (sp.type === 'agreement' && sp.kind === 'bland') {
+        add(`COMPUTE sm_ba_diff = ${V(sp.b)} - ${V(sp.a)}.`,
+            `COMPUTE sm_ba_mean = (${V(sp.b)} + ${V(sp.a)}) / 2.`,
+            'EXECUTE.',
+            'DESCRIPTIVES VARIABLES=sm_ba_diff /STATISTICS=MEAN STDDEV.',
+            'GRAPH /SCATTERPLOT(BIVAR)=sm_ba_mean WITH sm_ba_diff /MISSING=LISTWISE.',
+            spssComment('حدود الاتفاق = bias ± 1.96×SD للفروق؛ احسبها من مخرجات DESCRIPTIVES وراجع proportional bias بارتباط الفرق بالمتوسط'),
+            'CORRELATIONS /VARIABLES=sm_ba_mean sm_ba_diff /PRINT=TWOTAIL SIG /MISSING=PAIRWISE.');
+      } else if (sp.type === 'cox') {
+        const ev = eventHelper(sp.event, sp.eventValue);
+        const terms = predictorTerms(sp.predictors || []);
+        add(`COXREG ${V(sp.time)} /STATUS=${ev}(1)`,
+            `  /METHOD=ENTER ${terms.join(' ')}`,
+            '  /PRINT=CI(95)',
+            '  /CRITERIA=PIN(.05) POUT(.10) ITERATE(20).',
+            spssComment('StatMed يستخدم Efron ties؛ تحقق من طريقة معالجة ties في إصدار SPSS لديك قبل مقارنة HR حرفيًا'),
+            spssComment('إذا ظهر تحذير separation أو عدم تقارب أو EPV<10 في StatMed فلا تنشر النموذج كما هو؛ راجعه مع إحصائي'));
+      } else {
+        add(spssComment('لا يوجد مقابل SPSS مباشر موثق لهذا التحليل في StatMed؛ استخدم سكربت R الخاص أو خطوات يدوية موثقة'));
+      }
+    } catch (err) {
+      add(spssComment('تعذر توليد مقابل SPSS لهذا التحليل تلقائيًا؛ استخدم سكربت R الخاص وراجع المواصفات في analysis-plan.json'));
+    }
+  });
+
+  if (state.quest) {
+    const q = state.quest;
+    add('', spssComment('الاستبيان: عكس البنود، الدرجات، الثبات، حدود القطع والمقارنات'));
+    const itemVar = {};
+    for (const item of q.items) {
+      if ((q.reversed || []).includes(item)) {
+        const rv = (V(item) + '_r').slice(0, 62);
+        itemVar[item] = rv;
+        add(`COMPUTE ${rv} = ${q.min} + ${q.max} - ${V(item)}.`,
+            `VARIABLE LABELS ${rv} ${spssQuote(item + ' (reverse scored)')}.`);
+      } else itemVar[item] = V(item);
+    }
+    add('EXECUTE.');
+    const scoreCommand = (target, items) => {
+      const vars = items.map((item) => itemVar[item]);
+      if (q.missingPolicy === 'prorate') {
+        const minAnswered = Math.ceil((q.minProportion || 1) * items.length);
+        add(`COMPUTE ${target} = MEAN.${minAnswered}(${vars.join(', ')}) * ${items.length}.`,
+            spssComment(`Prorating عند إجابة ${Math.round((q.minProportion || 1) * 100)}% على الأقل من البنود`));
+      } else {
+        add(`COMPUTE ${target} = SUM.${items.length}(${vars.join(', ')}).`,
+            spssComment('حالات مكتملة فقط: الدرجة مفقودة إذا غاب أي بند'));
+      }
+    };
+    scoreCommand('smq_total', q.items);
+    add("VARIABLE LABELS smq_total 'Questionnaire total score'.",
+        `RELIABILITY /VARIABLES=${q.items.map((item) => itemVar[item]).join(' ')}`,
+        "  /SCALE('Questionnaire total') ALL /MODEL=ALPHA",
+        '  /STATISTICS=DESCRIPTIVE SCALE CORR /SUMMARY=TOTAL.',
+        'DESCRIPTIVES VARIABLES=smq_total /STATISTICS=MEAN STDDEV MIN MAX.',
+        'EXAMINE VARIABLES=smq_total /PLOT=NONE /STATISTICS=DESCRIPTIVES /MISSING=LISTWISE /NOTOTAL.');
+    const domainVars = [];
+    (q.domains || []).forEach((d, i) => {
+      const dv = `smq_domain_${i + 1}`;
+      domainVars.push(dv);
+      scoreCommand(dv, d.items);
+      add(`VARIABLE LABELS ${dv} ${spssQuote(d.name + ' score')}.`,
+          `RELIABILITY /VARIABLES=${d.items.map((item) => itemVar[item]).join(' ')}`,
+          `  /SCALE(${spssQuote(d.name)}) ALL /MODEL=ALPHA`,
+          '  /STATISTICS=DESCRIPTIVE SCALE CORR /SUMMARY=TOTAL.');
+    });
+    add('EXECUTE.');
+    (q.cutoffs || []).forEach((c, i) => {
+      add(`COMPUTE smq_above_cutoff_${i + 1} = (smq_total >= ${c}).`,
+          `VARIABLE LABELS smq_above_cutoff_${i + 1} ${spssQuote('Total score >= ' + c)}.`,
+          `FREQUENCIES VARIABLES=smq_above_cutoff_${i + 1} /ORDER=ANALYSIS.`);
+    });
+    if (q.group && names[q.group]) {
+      const g = ensureHelper(q.group), levels = distinctValues(q.group);
+      if (levels.length === 2) {
+        add(`T-TEST GROUPS=${g}(1 2) /VARIABLES=smq_total /CRITERIA=CI(.95).`,
+            `NPAR TESTS /M-W=smq_total BY ${g}(1 2) /MISSING ANALYSIS.`);
+      } else add(spssComment('مقارنة درجات الاستبيان في StatMed لمجموعتين فقط؛ راجع عدد مستويات متغير المجموعة يدويًا'));
+    }
+    if (domainVars.length >= 2) {
+      add(`CORRELATIONS /VARIABLES=${domainVars.join(' ')} /PRINT=TWOTAIL SIG /MISSING=PAIRWISE.`,
+          `NONPAR CORR /VARIABLES=${domainVars.join(' ')} /PRINT=SPEARMAN TWOTAIL /MISSING=PAIRWISE.`);
+    }
+  }
+
+  (state.charts || []).forEach((c, i) => {
+    add('', spssComment(`رسم ${i + 1}: ${c.type} — ${c.variable}${c.group ? ' حسب ' + c.group : ''} (${c.palette})`));
+    if (!names[c.variable]) { add(spssComment('متغير الرسم غير قابل للتحليل؛ لا أمر SPSS')); return; }
+    if (c.type === 'histogram') add(`GRAPH /HISTOGRAM(NORMAL)=${V(c.variable)}.`);
+    else if (c.type === 'bar') add(`GRAPH /BAR(SIMPLE)=COUNT BY ${V(c.variable)}.`);
+    else if (c.type === 'groupedBar' && c.group) add(`GRAPH /BAR(GROUPED)=COUNT BY ${V(c.variable)} BY ${V(c.group)}.`);
+    else if (c.type === 'boxplot') add(c.group
+      ? `EXAMINE VARIABLES=${V(c.variable)} BY ${V(c.group)} /PLOT=BOXPLOT /STATISTICS=NONE /MISSING=LISTWISE /NOTOTAL.`
+      : `EXAMINE VARIABLES=${V(c.variable)} /PLOT=BOXPLOT /STATISTICS=NONE /MISSING=LISTWISE /NOTOTAL.`);
+    else if (c.type === 'scatter' && c.group) add(`GRAPH /SCATTERPLOT(BIVAR)=${V(c.group)} WITH ${V(c.variable)} /MISSING=LISTWISE.`);
+    else if (c.type === 'line') add(spssComment('رسم متوسطات القياسات المتكررة يحتاج إعادة هيكلة البيانات أو Chart Builder في SPSS؛ استخدم MEANS التالي للتحقق من المتوسطات'),
+      `MEANS TABLES=${[c.variable, c.group].filter(Boolean).map(V).join(' ')} /CELLS=MEAN COUNT.`);
+    else add(spssComment('لا مقابل GRAPH مباشر موثق لهذا الرسم؛ استخدم Chart Builder أو سكربت R الخاص'));
+  });
+
+  if (state.sampleSize) {
+    add('', spssComment('حجم العينة: توثيق المدخلات والنتيجة والصيغة'),
+        spssComment(`النوع: ${state.sampleSize.type}`),
+        spssComment(`المدخلات: ${JSON.stringify(state.sampleSize.inputs)}`),
+        spssComment(`النتيجة: ${JSON.stringify(state.sampleSize.result)}`),
+        spssComment(state.sampleSize.formula),
+        spssComment('لا يوجد مقابل syntax أساسي موحد لكل تصميمات حجم العينة في SPSS؛ استخدم Power Analysis في إصدارك إن توفرت أو سكربت R الخاص، ولا تعتبر هذه التعليقات حسابًا منفذًا في SPSS'));
+  }
+  add('', spssComment('راجع النتائج مقابل بروتوكول الدراسة قبل النشر؛ هذا syntax مساعد إعادة إنتاج وليس بديلًا عن مراجعة إحصائي'));
+  return lines.join('\n') + '\n';
+}
+function exportSPSS() {
+  audit('exported', { kind: 'spss-syntax-private' });
+  download('statmed-analysis.sps', '\uFEFF' + spssScript(), 'text/plain;charset=utf-8');
+}
+function privatePackageFiles() {
+  return [
+    { name: 'statmed-analysis.R', content: rScript(), type: 'text/plain;charset=utf-8' },
+    { name: 'statmed-analysis.sps', content: '\uFEFF' + spssScript(), type: 'text/plain;charset=utf-8' },
+    { name: 'statmed-analysis-plan.json', content: JSON.stringify(analysisPlan(), null, 2), type: 'application/json' },
+    { name: 'statmed-audit-log.json', content: JSON.stringify({
+      statmedVersion: VERSION, exportedAt: new Date().toISOString(),
+      note: 'Actions and choices only; no raw data values are recorded.',
+      auditTrail: state.audit,
+    }, null, 2), type: 'application/json' },
+  ];
+}
+function exportPrivatePackage() {
+  audit('exported', { kind: 'private-reanalysis-package' });
+  const files = privatePackageFiles();
+  files.forEach((f, i) => setTimeout(() => download(f.name, f.content, f.type), i * 350));
+}
+
+function exportR() { audit('exported', { kind: 'r-script-private' }); download('statmed-analysis.R', rScript(), 'text/plain;charset=utf-8'); }
 function methodsHTML() {
   return `<h2>Methods &amp; validation</h2>
   <p>All computations ran locally in the browser with StatMed v${VERSION} (deterministic; no randomisation, bootstrap or permutation is used).
@@ -1983,7 +2475,7 @@ function methodsHTML() {
   ANCOVA with slope-homogeneity check, Tukey HSD and Dunn-Holm post-hoc, ROC/AUC with DeLong CI and user/Youden cut-offs,
   Cohen kappa, ICC forms, and Bland-Altman agreement. Logistic and linear regression use user-selected predictors only;
   identifier columns are excluded. Mixed-effects models, meta-analysis, multiple imputation and propensity methods are out of scope.
-  Survival analysis uses Kaplan-Meier estimates (Greenwood standard errors, log-log 95% CIs), the two-group log-rank test, and Cox proportional hazards regression with Efron ties, hazard ratios (95% CIs), likelihood-ratio/score/Wald tests, Harrell concordance, and an approximate scaled-Schoenfeld proportional-hazards diagnostic (the exported R script runs survival::cox.zph). Clinical plausibility warnings flag values outside broad ranges for common variables and never alter data. Questionnaire reliability is Cronbach's alpha with corrected item-total correlations, domain/total scores, and user-specified missing-item handling (complete case or prorating) and cut-offs. Sample-size calculations use the
+  Survival analysis uses Kaplan-Meier estimates (Greenwood standard errors, log-log 95% CIs), the two-group log-rank test, and Cox proportional hazards regression with Efron ties, hazard ratios (95% CIs), likelihood-ratio/score/Wald tests, Harrell concordance, and an approximate scaled-Schoenfeld proportional-hazards diagnostic. Clinical plausibility warnings flag values outside broad ranges for common variables and never alter data. Questionnaire reliability is Cronbach's alpha with corrected item-total correlations, domain/total scores, and user-specified missing-item handling (complete case or prorating) and cut-offs. Sample-size calculations use the
   t-based two/paired means, normal-approximation proportions, Fisher-z correlation, noncentral-F one-way ANOVA, and
   Schoenfeld survival-event formulas stated in the app, with alpha, power, allocation, dropout and sidedness recorded.
   Logistic-regression sample size is not included. Colour and black-and-white publication-style charts are embedded below.</p>
@@ -2060,7 +2552,7 @@ function exportReport() {
     <li>Regression estimates are adjusted associations for the selected predictors, not causal effects.</li>
     <li>Review all numbers against the study protocol before publication.</li>
   </ul>
-  <p><em>Reproducibility: the accompanying analysis-plan.json records every choice, and the R script repeats the same steps on the original file.</em></p>
+  <p><em>Reproducibility note: this shareable report does not contain analysis code. The analyst may separately download a private local re-analysis package (R/SPSS syntax, analysis plan and audit log) from StatMed; it is not embedded here.</em></p>
   </body></html>`;
   audit('exported', { kind: 'word-report' });
   download('statmed-report.doc', '\uFEFF' + html, 'application/msword;charset=utf-8');
@@ -2123,7 +2615,9 @@ function init() {
   $('exportReportBtn').addEventListener('click', exportReport);
   $('exportResultsCsvBtn').addEventListener('click', exportResultsCSV);
   $('exportCleanCsvBtn').addEventListener('click', exportCleanedCSV);
-  $('exportRBtn').addEventListener('click', exportR);
+  if ($('exportRBtn')) $('exportRBtn').addEventListener('click', exportR);
+  if ($('exportSPSSBtn')) $('exportSPSSBtn').addEventListener('click', exportSPSS);
+  if ($('exportPrivatePackageBtn')) $('exportPrivatePackageBtn').addEventListener('click', exportPrivatePackage);
   const planBtn = $('exportPlanBtn');
   if (planBtn) planBtn.addEventListener('click', exportPlan);
   if ($('exportAuditBtn')) $('exportAuditBtn').addEventListener('click', exportAudit);

@@ -359,16 +359,23 @@
   <!-- 9 Export -->
   <section class="card hidden" id="step-export">
     <h2>9 · التصدير <span class="en">Export</span></h2>
-    <p class="hint">التقرير يجمع سجل التنظيف والوصف وTable 1 وكل التحليلات التي شغّلتِها. سكربت R يعيد نفس الخطوات على ملفك الأصلي.</p>
+    <p class="hint">التقرير يجمع سجل التنظيف والوصف وTable 1 وكل التحليلات التي شغّلتِها، وهو الملف القابل للمشاركة. لا يحتوي التقرير أو CSV النتائج على أكواد إعادة التحليل.</p>
     <div class="row gap wrap-row">
       <button type="button" class="btn btn-primary" id="exportReportBtn">تقرير Word ‏(.doc)</button>
       <button type="button" class="btn" id="exportResultsCsvBtn">النتائج CSV</button>
       <button type="button" class="btn" id="exportCleanCsvBtn">البيانات المنظفة CSV</button>
-      <button type="button" class="btn" id="exportRBtn">سكربت R</button>
+    </div>
+    <h3>حزمة إعادة التحليل الخاصة بي <span class="en">Private re-analysis package</span></h3>
+    <p class="hint small">نزّلي أكواد R وSPSS الخاصة بجلستك الحالية مع خطة التحليل وسجل التدقيق لتعيدي التحليل بنفسك. تُولد الملفات محليًا على جهازك فقط، ولا تُرفع بياناتك أو أكواد جلستك إلى خادم، ولا تظهر لشخص آخر، ولا يحصل عليها إلا من ينزّلها من جهازه.
+      تنبيه صادق: لأن StatMed تطبيق ثابت بلا server أو حسابات، لا يمكن إخفاء زر هذه الميزة نفسه عمن يفتح لينك التطبيق أو حمايته حماية حقيقية بكلمة سر داخل المتصفح؛ لذلك لا نضيف قفلًا مضللًا. من يفتح اللينك يرى التطبيق فارغًا من بياناتك وجلستك.</p>
+    <div class="row gap wrap-row">
+      <button type="button" class="btn btn-primary" id="exportPrivatePackageBtn">تنزيل الحزمة الخاصة كلها</button>
+      <button type="button" class="btn" id="exportRBtn">كود R ‏(.R)</button>
+      <button type="button" class="btn" id="exportSPSSBtn">كود SPSS ‏(.sps)</button>
       <button type="button" class="btn" id="exportPlanBtn">خطة التحليل JSON</button>
       <button type="button" class="btn" id="exportAuditBtn">سجل التدقيق JSON</button>
     </div>
-    <p class="hint small">حزمة إعادة الإنتاج: التقرير (فيه إصدار StatMed وبصمة SHA-256 للملف الأصلي وقرارات التنظيف) + analysis-plan.json + سكربت R.
+    <p class="hint small">إذا منع المتصفح تنزيلات متعددة، نزّلي ملفات الحزمة واحدًا واحدًا بالأزرار المجاورة.
       راجعي الأرقام مقابل بروتوكول الدراسة قبل النشر؛ هذا التطبيق أداة مساعدة ولا يغني عن مراجعة إحصائي.</p>
   </section>
 
