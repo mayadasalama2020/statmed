@@ -1,7 +1,7 @@
 # StatMed — Validation
 
 StatMed's statistics are **deterministic** (no randomness, bootstrap, or
-permutation anywhere in v1.2.0) and are tested against reference values from
+permutation anywhere in v1.2.1) and are tested against reference values from
 **R (base/stats)** and **scipy 1.11.4**, using published example datasets.
 This document records, per function/test: the reference source, the data, the
 expected value, StatMed's value, the tolerance, and pass/fail.
@@ -16,10 +16,11 @@ node tests/phase2.test.js       # 256 clinical-rules/units/KM/log-rank/questionn
 node tests/e2e.test.js          # 25 guided-workflow end-to-end checks
 node tests/pwa.test.js          # 13 manifest/service-worker/icon checks
 node tests/v12.test.js          # 105 Cox/catalog/charts/sample-size/Excel checks
+node tests/v121.test.js         # 30 exact-tests/kappa-CI/model-warning/p-format checks
 ```
 
-Latest run (v1.2.0): **604 passed, 0 failed** across seven suites
-(144 + 41 + 20 + 256 + 25 + 13 + 105).
+Latest run (v1.2.1): **634 passed, 0 failed** across eight suites
+(144 + 41 + 20 + 256 + 25 + 13 + 105 + 30).
 Largest relative difference vs reference in the original validation suite:
 **1.46 × 10⁻³** (Wilcoxon normal-approximation p-value, see note †).
 Largest relative difference in the v1.2 suite: **4.75 × 10⁻⁷**.
@@ -50,11 +51,16 @@ Largest relative difference in the v1.2 suite: **4.75 × 10⁻⁷**.
 | Kaplan-Meier S(t) | Same published table | 6-MP arm | S(6)=0.857143, S(23)=0.448179 | identical | 1e-6 | PASS |
 | Log-rank test | R `survival::survdiff`-equivalent reference | Same data | χ²=16.7929, p=4.17e-5, expected events 6-MP=19.2505 | identical | 1e-3 / 1e-6 | PASS |
 
-† Wilcoxon/Mann-Whitney/Spearman p-values use the normal approximation with
-tie and continuity corrections (as R does when ties are present). scipy's
-default omits the continuity correction, hence the small p difference above;
-the statistic itself matches exactly. For very small samples without ties,
-exact p-values (R/SPSS) may differ slightly from this approximation.
+† Since v1.2.1, Mann-Whitney U uses the exact null distribution (dynamic
+programming over rank subsets; two-sided definition as R `wilcox.test` /
+scipy `method='exact'`) when there are no ties and each group has ≤20
+observations, and Wilcoxon signed-rank uses the exact signed-rank
+distribution when there are no ties or zero differences and n≤25. Otherwise
+the normal approximation with tie and continuity corrections is used and
+labelled approximate in the UI, report, CSV and R script, with the reason.
+The R `sleep` Wilcoxon/Mann-Whitney rows above have ties (and a zero
+difference), so they remain normal-approximation values; scipy's default
+omits the continuity correction, hence the small p difference.
 
 ## v1.2 expanded validation (`tests/v12.test.js`, 105 checks)
 
@@ -73,7 +79,7 @@ exact p-values (R/SPSS) may differ slightly from this approximation.
 | Two-way ANOVA | Balanced factorial SS (Type I=II=III) | 2×3, 4/cell | F A 35.636, B 66.182, A×B 5.091 | identical | 1e-6 | PASS |
 | ANCOVA | OLS model comparisons | R `mtcars`: mpg ~ cyl + wt | group F 7.285567, p 0.002835; βwt −3.205613 | identical | 1e-6 | PASS |
 | ROC/AUC | Mann-Whitney AUC + DeLong closed form | 4 positive / 4 negative scores | AUC 0.8125, SE 0.197642, CI 0.254186–0.982174 | identical | 1e-6 | PASS |
-| Cohen kappa | Closed form | 10 paired ratings, 3 levels | κ 0.545455, agreement 0.70 | identical | 1e-6 | PASS |
+| Cohen kappa | Closed form; Fleiss-Cohen-Everitt variance | 10 paired ratings, 3 levels; table [[20,5],[10,15]] | κ 0.545455; κ 0.400000, SE 0.126996, 95% CI 0.151092–0.648908 | identical | 1e-6 | PASS |
 | ICC | Two-way ANOVA mean squares | 6 subjects × 3 raters | ICC(2,1) 0.879032; ICC(3,1) 0.861660 | identical | 1e-6 | PASS |
 | Bland-Altman | Closed form | 8 paired measurements | bias −0.5; LoA −4.277407 to 3.277407 | identical | 1e-6 | PASS |
 | Sample size paired means | R `pwr.t.test(type="paired")` equivalent | dz=0.5, α=0.05, power=0.80 | 34 pairs; one-sided 27 | identical | exact | PASS |
@@ -184,3 +190,28 @@ and tested; the old backend/frontend and their hard-coded results were not
 used. Antigravity/Google AI Studio code was not received and is not merged.
 The guided workflow is functionally similar to published analysis platforms,
 with an independent StatMed identity and no copied code, design, or content.
+
+## v1.2.1 fixes (`tests/v121.test.js`, 30 checks)
+
+| Fix | Reference | Expected | StatMed | Result |
+|---|---|---|---|---|
+| Mann-Whitney exact | scipy `mannwhitneyu(method='exact')` | U=0 p=0.100; U=1 p=0.200 | identical | PASS |
+| Wilcoxon exact | scipy `wilcoxon(method='exact')` | all-positive n=4 p=0.125; mixed n=5 p=0.8125 | identical | PASS |
+| Approximate labelling | Ties / zero differences / n above exact limit | method = normal-approximation with reason | as expected | PASS |
+| Kappa CI | Fleiss-Cohen-Everitt (1969) variance, closed form | SE 0.126996; CI 0.151092–0.648908 | identical | PASS |
+| Model warnings | Separation, EPV<10, collinearity fixtures | status «غير صالح للنشر كما هو» + Arabic banner | as expected | PASS |
+| p display | Threshold formatting | 0.0499→0.0499; 0.0501→0.0501; 0.0004→<0.001 | as expected | PASS |
+
+Kappa variance formula (Fleiss, Cohen & Everitt 1969), with cell proportions
+p_ij, row proportions p_i., column proportions p_.i, observed agreement po,
+chance agreement pe and kappa k:
+Var(k) = {Σ_i p_ii[1−(p_i.+p_.i)(1−k)]² + (1−k)²Σ_{i≠j} p_ij(p_.i+p_j.)²
+− [k−pe(1−k)]²} / [n(1−pe)²]. The z-test uses the separate null variance
+[pe+pe²−Σ_i p_i.p_.i(p_i.+p_.i)] / [n(1−pe)²].
+
+Logistic/Cox models with separation/monotone likelihood, non-convergence,
+singular/collinear design, or events-per-variable <10 are flagged
+«غير صالح للنشر كما هو» with the banner «لا يُنشر هذا النموذج كما هو؛ راجعه
+مع إحصائي» in the UI/report, CSV and R script; numbers remain visible for
+inspection only. p-values display to 3 decimals, 4 decimals between 0.04
+and 0.06, and <0.001 below 0.001; full precision is kept in CSV/plan.

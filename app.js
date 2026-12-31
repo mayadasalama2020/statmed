@@ -2,14 +2,17 @@
 /* StatMed — clinical research data analysis, entirely in the browser.
    No data is uploaded anywhere. Statistics: stats.js (window.StatMedStats). */
 const S = window.StatMedStats;
-const VERSION = '1.2.0';
+const VERSION = '1.2.1';
 const $ = (id) => document.getElementById(id);
 const esc = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const isMissing = (v) => v === null || v === undefined || (typeof v === 'string' && v.trim() === '') || (typeof v === 'number' && Number.isNaN(v));
 const toNum = (v) => { if (isMissing(v)) return null; const n = typeof v === 'number' ? v : Number(String(v).trim().replace(/,/g, '')); return Number.isFinite(n) ? n : null; };
 const fmt = (x, d = 3) => (x === null || x === undefined || !Number.isFinite(x)) ? '—' : Number(x).toFixed(d);
 const fmtCI = (ci, d = 3) => ci ? `${fmt(ci[0], d)} to ${fmt(ci[1], d)}` : '—';
-const pText = (p) => 'p ' + (p < 0.001 ? '< 0.001' : '= ' + fmt(p, 3));
+const pText = (p) => 'p ' + (p < 0.001 ? '< 0.001' : '= ' + S.formatP(p));
+const pCell = (p) => esc(S.formatP(p)).replace('<', '&lt;');
+const methodNote = (r) => r && r.methodLabel ? ` · ${esc(r.methodLabel)}` : '';
+const modelBanner = (r) => r && r.publication && !r.publication.publishableAsIs ? `<p class="warn"><strong>⛔ ${esc(r.publication.status)}: لا يُنشر هذا النموذج كما هو؛ راجعه مع إحصائي.</strong> الأرقام التالية للفحص فقط وليست نتيجة نهائية للنشر. الأسباب: ${esc(r.publication.severeWarnings.join(' '))}</p>` : '';
 
 const state = {
   fileName: '', sheetName: '', sheets: {}, headers: [], rawRows: [],
@@ -1033,15 +1036,15 @@ function runCompareNumeric() {
        ${esc(g2.level)}: n=${w.n2}، mean (SD) = ${fmt(w.mean2)} (${fmt(w.sd2)})، median = ${fmt(mw.median2)}</p>
     <p><strong>Welch t-test:</strong> t(${fmt(w.df, 1)}) = ${fmt(w.statistic)}، ${pText(w.p)} ·
        فرق المتوسطات (${esc(g1.level)} − ${esc(g2.level)}) = ${fmt(w.meanDiff)} (95% CI: ${fmtCI(w.ci95)}) · Cohen d = ${fmt(w.cohenD)}</p>
-    <p><strong>Mann-Whitney U:</strong> U = ${fmt(mw.statistic, 1)}، z = ${fmt(mw.z)}، ${pText(mw.p)} · rank-biserial r = ${fmt(mw.rankBiserial)}</p>
+    <p><strong>Mann-Whitney U:</strong> U = ${fmt(mw.statistic, 1)}، z = ${fmt(mw.z)}، ${pText(mw.p)} · rank-biserial r = ${fmt(mw.rankBiserial)}${methodNote(mw)}</p>
     <p class="interp">التوصية: ${recommendMW
       ? 'التوزيع ملتوي أو المتغير ترتيبي، لذا يُفضَّل الاعتماد على Mann-Whitney U مع عرض الوسيطين.'
       : 'لا التواء شديد ظاهر، لذا Welch t-test مناسب مع عرض المتوسطين وفترة الثقة للفرق.'}
       ${sigNote(recommendMW ? mw.p : w.p)}</p>`;
   addResult(`مقارنة ${outcome} حسب ${group}`, html, [
     ['Welch t-test', outcome, group, w.n1 + w.n2, `t=${fmt(w.statistic)}`, `df=${fmt(w.df, 2)}`, w.p, `mean diff=${fmt(w.meanDiff)} (95% CI ${fmtCI(w.ci95)})`, `Cohen d=${fmt(w.cohenD)}`],
-    ['Mann-Whitney U', outcome, group, mw.n1 + mw.n2, `U=${fmt(mw.statistic, 1)}`, `z=${fmt(mw.z)}`, mw.p, '', `rank-biserial r=${fmt(mw.rankBiserial)}`],
-  ], `# مقارنة ${outcome} بين مجموعتي ${group}\nt.test(${rName(outcome)} ~ ${rName(group)}, data = data)  # Welch افتراضيًا\nwilcox.test(${rName(outcome)} ~ ${rName(group)}, data = data)  # Mann-Whitney`,
+    ['Mann-Whitney U', outcome, group, mw.n1 + mw.n2, `U=${fmt(mw.statistic, 1)}`, `z=${fmt(mw.z)}`, mw.p, mw.methodLabel, `rank-biserial r=${fmt(mw.rankBiserial)}`],
+  ], `# مقارنة ${outcome} بين مجموعتي ${group}\nt.test(${rName(outcome)} ~ ${rName(group)}, data = data)  # Welch افتراضيًا\nwilcox.test(${rName(outcome)} ~ ${rName(group)}, data = data, exact = ${mw.method === 'exact' ? 'TRUE' : 'FALSE'})  # Mann-Whitney: ${mw.methodLabel}`,
   { type: 'compareNumeric', outcome, group });
 }
 function runCompareCategorical() {
@@ -1131,12 +1134,12 @@ function runPaired() {
   const html = `<p>n = ${t.n} زوج · متوسط قبل = ${fmt(S.mean(b))}، متوسط بعد = ${fmt(S.mean(a))}</p>
     <p><strong>Paired t-test:</strong> t(${t.df}) = ${fmt(t.statistic)}، ${pText(t.p)} ·
        متوسط الفرق (بعد − قبل) = ${fmt(t.meanDiff)} (95% CI: ${fmtCI(t.ci95)}) · Cohen dz = ${fmt(t.cohenDz)}</p>
-    <p><strong>Wilcoxon signed-rank:</strong> W+ = ${fmt(w.statistic, 1)}، z = ${fmt(w.z)}، ${pText(w.p)} · rank-biserial r = ${fmt(w.rankBiserial)} (n غير صفري = ${w.n})</p>
+    <p><strong>Wilcoxon signed-rank:</strong> W+ = ${fmt(w.statistic, 1)}، z = ${fmt(w.z)}، ${pText(w.p)} · rank-biserial r = ${fmt(w.rankBiserial)} (n غير صفري = ${w.n})${methodNote(w)}</p>
     <p class="interp">${sigNote(t.p)} إن كانت الفروق ملتوية بشدة فاعتمدي Wilcoxon.</p>`;
   addResult(`قياس قبل/بعد: ${before} ← ${after}`, html, [
     ['Paired t-test', before, after, t.n, `t=${fmt(t.statistic)}`, `df=${t.df}`, t.p, `mean diff=${fmt(t.meanDiff)} (95% CI ${fmtCI(t.ci95)})`, `dz=${fmt(t.cohenDz)}`],
-    ['Wilcoxon signed-rank', before, after, w.n, `W+=${fmt(w.statistic, 1)}`, `z=${fmt(w.z)}`, w.p, '', `r=${fmt(w.rankBiserial)}`],
-  ], `# اختبار مزدوج قبل/بعد\nt.test(data$${rName(after)}, data$${rName(before)}, paired = TRUE)\nwilcox.test(data$${rName(after)}, data$${rName(before)}, paired = TRUE)`,
+    ['Wilcoxon signed-rank', before, after, w.n, `W+=${fmt(w.statistic, 1)}`, `z=${fmt(w.z)}`, w.p, w.methodLabel, `r=${fmt(w.rankBiserial)}`],
+  ], `# اختبار مزدوج قبل/بعد\nt.test(data$${rName(after)}, data$${rName(before)}, paired = TRUE)\nwilcox.test(data$${rName(after)}, data$${rName(before)}, paired = TRUE, exact = ${w.method === 'exact' ? 'TRUE' : 'FALSE'})  # ${w.methodLabel}`,
   { type: 'paired', before, after });
 }
 
@@ -1261,21 +1264,22 @@ function runRegression(logistic) {
   const title = logistic ? `انحدار لوجستي: ${outcome} = ${eventLevel}` : `انحدار خطي: ${outcome}`;
   let html = `<p>n المستخدم = ${res.n}` +
     (logistic ? ` · أحداث (${esc(eventLevel)}) = ${res.events} · تقارب: ${res.converged ? 'نعم' : 'لا'} (${res.iterations} تكرار)` : ` · R² = ${fmt(res.r2)} · adjusted R² = ${fmt(res.adjR2)} · residual SD = ${fmt(res.sigma)}`) + '</p>';
+  if (logistic) html += modelBanner(res);
   html += '<div class="table-scroll"><table class="table"><thead><tr><th>الحد</th><th>' +
     (logistic ? 'OR (95% CI)' : 'β (95% CI)') + '</th><th>p</th></tr></thead><tbody>' +
     res.coefficients.map((c) => `<tr><td>${esc(c.name)}</td><td class="num-cell">${logistic
       ? `${fmt(c.or)} (${fmtCI(c.ci95)})` : `${fmt(c.beta)} (${fmtCI(c.ci95)})`}</td>
-      <td class="num-cell">${c.p < 0.001 ? '&lt;0.001' : fmt(c.p)}</td></tr>`).join('') + '</tbody></table></div>';
+      <td class="num-cell">${pCell(c.p)}</td></tr>`).join('') + '</tbody></table></div>';
   (res.warnings || []).forEach((w) => { html += `<p class="warn">⚠️ ${esc(w)}</p>`; });
   html += `<p class="interp">المعاملات ارتباطات معدّلة بالمتنبئات المختارة فقط، ولا تثبت سببية. ${logistic
     ? 'تحققي من عدد الأحداث لكل متنبئ ومن عدم وجود separation قبل التفسير.' : 'افحصي البواقي والخطية والقيم المؤثرة قبل التفسير.'}</p>`;
   const formula = `${rName(outcome)} ~ ${predictors.map((p) => ['categorical'].includes(state.varTypes[p]) || (state.varTypes[p] === 'binary' && rows().some((r) => !isMissing(r[p]) && toNum(r[p]) === null)) ? `factor(${rName(p)})` : rName(p)).join(' + ')}`;
   const rCode = logistic
-    ? `# انحدار لوجستي — الناتج الثنائي كما هو في الملف (تحققي من ترميز الحدث)\nmodel <- glm(${formula}, data = data, family = binomial)\nsummary(model)\nexp(cbind(OR = coef(model), confint(model)))`
+    ? `# انحدار لوجستي — الناتج الثنائي كما هو في الملف (تحققي من ترميز الحدث)${res.publication && !res.publication.publishableAsIs ? '\n# ⛔ ' + res.publication.banner : ''}\nmodel <- glm(${formula}, data = data, family = binomial)\nsummary(model)\nexp(cbind(OR = coef(model), confint(model)))`
     : `# انحدار خطي\nmodel <- lm(${formula}, data = data)\nsummary(model)\nconfint(model)`;
   addResult(title, html, res.coefficients.map((c) => [
     logistic ? 'Logistic regression' : 'Linear regression', outcome, c.name, res.n,
-    logistic ? `OR=${fmt(c.or)}` : `beta=${fmt(c.beta)}`, '', c.p, `95% CI ${fmtCI(c.ci95)}`, '']),
+    logistic ? `OR=${fmt(c.or)}` : `beta=${fmt(c.beta)}`, '', c.p, `95% CI ${fmtCI(c.ci95)}`, logistic && res.publication ? `${res.publication.status}; ${res.publication.banner}` : '']),
     rCode, { type: logistic ? 'logistic' : 'linear', outcome, predictors, eventLevel });
 }
 
@@ -1290,12 +1294,12 @@ function runOneSample() {
   const t = S.oneSampleT(vals, mu), w = S.wilcoxonOneSample(vals, mu);
   const html = `<p>n=${t.n} · mean (SD)=${fmt(t.mean)} (${fmt(t.sd)}) · median=${fmt(w.median)} · القيمة المرجعية=${fmt(mu)}</p>
     <p><strong>One-sample t:</strong> t(${t.df})=${fmt(t.statistic)}، ${pText(t.p)} · mean 95% CI ${fmtCI(t.ci95)} · Cohen d=${fmt(t.cohenD)}</p>
-    <p><strong>Wilcoxon signed-rank:</strong> W+=${fmt(w.statistic, 1)}، z=${fmt(w.z)}، ${pText(w.p)} · rank-biserial r=${fmt(w.rankBiserial)} (n غير صفري=${w.n})</p>
+    <p><strong>Wilcoxon signed-rank:</strong> W+=${fmt(w.statistic, 1)}، z=${fmt(w.z)}، ${pText(w.p)} · rank-biserial r=${fmt(w.rankBiserial)} (n غير صفري=${w.n})${methodNote(w)}</p>
     <p class="interp">${sigNote(t.p)} اختاري t عند تقارب التوزيع الطبيعي وWilcoxon عند الالتواء/الترتيبية.</p>`;
   addResult(`عينة واحدة: ${col} ضد ${mu}`, html, [
     ['One-sample t-test', col, `mu=${mu}`, t.n, `t=${fmt(t.statistic)}`, `df=${t.df}`, t.p, `mean=${fmt(t.mean)} (95% CI ${fmtCI(t.ci95)})`, `d=${fmt(t.cohenD)}`],
-    ['Wilcoxon signed-rank (one sample)', col, `mu=${mu}`, w.n, `W+=${fmt(w.statistic, 1)}`, `z=${fmt(w.z)}`, w.p, `median=${fmt(w.median)}`, `r=${fmt(w.rankBiserial)}`],
-  ], `# عينة واحدة ضد قيمة مرجعية\nt.test(data$${rName(col)}, mu = ${mu})\nwilcox.test(data$${rName(col)}, mu = ${mu})`,
+    ['Wilcoxon signed-rank (one sample)', col, `mu=${mu}`, w.n, `W+=${fmt(w.statistic, 1)}`, `z=${fmt(w.z)}`, w.p, `median=${fmt(w.median)}; ${w.methodLabel}`, `r=${fmt(w.rankBiserial)}`],
+  ], `# عينة واحدة ضد قيمة مرجعية\nt.test(data$${rName(col)}, mu = ${mu})\nwilcox.test(data$${rName(col)}, mu = ${mu}, exact = ${w.method === 'exact' ? 'TRUE' : 'FALSE'})  # ${w.methodLabel}`,
   { type: 'oneSample', outcome: col, mu });
 }
 function runOneProportion() {
@@ -1361,7 +1365,7 @@ function runRepeated() {
   }
   const rm = S.repeatedMeasuresANOVA(complete);
   const fr = S.friedman(complete);
-  const posthoc = fr.posthoc.map((x) => `<li>${esc(cols[x.pair[1]])} مقابل ${esc(cols[x.pair[0]])}: Wilcoxon ${pText(x.p)}، Holm-adjusted ${pText(x.pAdjusted)}، rank-biserial r=${fmt(x.rankBiserial)}</li>`).join('');
+  const posthoc = fr.posthoc.map((x) => `<li>${esc(cols[x.pair[1]])} مقابل ${esc(cols[x.pair[0]])}: Wilcoxon ${pText(x.p)}، Holm-adjusted ${pText(x.pAdjusted)} (${esc(x.methodLabel || '')})، rank-biserial r=${fmt(x.rankBiserial)}</li>`).join('');
   let html = lineChartSVG(`متوسط القياسات المتكررة (n=${rm.n})`, cols,
     [{ label: 'المتوسط · Mean', values: rm.conditionMeans }], 'المتوسط · Mean', 'color');
   html += `<p>n=${rm.n} حالة مكتملة · المتوسطات: ${cols.map((c, i) => `${esc(c)}=${fmt(rm.conditionMeans[i])}`).join(' · ')}</p>
@@ -1374,7 +1378,7 @@ function runRepeated() {
   const csvRows = [
     ['Repeated-measures ANOVA', cols.join('+'), '', rm.n, `F=${fmt(rm.statistic)}`, `df=${rm.df1},${rm.df2}`, rm.p, `GG p=${fmt(rm.sphericity.pCorrected)}`, `partial eta2=${fmt(rm.partialEtaSquared)}`],
     ['Friedman', cols.join('+'), '', fr.n, `chi2=${fmt(fr.statistic)}`, `df=${fr.df}`, fr.p, '', `Kendall W=${fmt(fr.kendallW)}`],
-    ...fr.posthoc.map((x) => ['Friedman post-hoc Wilcoxon (Holm)', cols[x.pair[0]], cols[x.pair[1]], fr.n, `W+=${fmt(x.statistic, 1)}`, `z=${fmt(x.z)}`, x.pAdjusted, `unadjusted p=${fmt(x.p)}`, `r=${fmt(x.rankBiserial)}`]),
+    ...fr.posthoc.map((x) => ['Friedman post-hoc Wilcoxon (Holm)', cols[x.pair[0]], cols[x.pair[1]], fr.n, `W+=${fmt(x.statistic, 1)}`, `z=${fmt(x.z)}`, x.pAdjusted, `unadjusted p=${x.p}; ${x.methodLabel || ''}`, `r=${fmt(x.rankBiserial)}`]),
   ];
   const longCode = cols.map((c, i) => `data.frame(id = seq_len(nrow(data)), time = "${c}", y = data$${rName(c)})`).join(',\n  ');
   addResult(`قياسات متكررة: ${cols.join('، ')}`, html, csvRows,
@@ -1444,10 +1448,10 @@ function runAgreement() {
     if (a === b) throw new Error('اختاري مقيّمين/عمودين مختلفين.');
     const r = S.cohenKappa(colValues(a), colValues(b));
     const html = `<p>n=${r.n} زوج · اتفاق مشاهد=${fmt(100 * r.observedAgreement, 1)}% · متوقع بالصدفة=${fmt(100 * r.expectedAgreement, 1)}%</p>
-      <p><strong>Cohen kappa=${fmt(r.kappa)}</strong> (95% CI ${fmtCI(r.ci95)})، z=${fmt(r.z)}، ${pText(r.p)}</p>
+      <p><strong>Cohen kappa=${fmt(r.kappa)}</strong> (95% CI ${fmtCI(r.ci95)})، z=${fmt(r.z)}، ${pText(r.p)} · SE (Fleiss-Cohen-Everitt)=${fmt(r.se)}</p>
       <p class="interp">فسّري kappa مع انتشار الفئات ونسبة الاتفاق الخام؛ لا توجد عتبة عالمية للجودة.</p>`;
     addResult(`Cohen kappa: ${a} و${b}`, html, [
-      ["Cohen's kappa", a, b, r.n, `kappa=${fmt(r.kappa)}`, `z=${fmt(r.z)}`, r.p, `95% CI ${fmtCI(r.ci95)}; agreement=${fmt(r.observedAgreement)}`, ''],
+      ["Cohen's kappa", a, b, r.n, `kappa=${fmt(r.kappa)}`, `z=${fmt(r.z)}`, r.p, `95% CI ${fmtCI(r.ci95)}; agreement=${fmt(r.observedAgreement)}; SE=${r.se}; ${r.seMethod}`, ''],
     ], `# Cohen kappa\n# install.packages("irr")\nirr::kappa2(data[, c("${a}", "${b}")])`,
     { type: 'agreement', kind, a, b });
   } else if (kind === 'icc') {
@@ -1523,12 +1527,13 @@ function runCox() {
   const r = S.coxPH(X, times, status, names);
   let html = `<p>n=${r.n} حالة مكتملة · أحداث=${r.events} · رقابة=${r.censored} · Efron ties · تقارب: ${r.converged ? 'نعم' : 'لا'} (${r.iterations} تكرار)</p>
     <div class="table-scroll"><table class="table"><thead><tr><th>الحد</th><th>HR (95% CI)</th><th>β (SE)</th><th>Wald p</th></tr></thead><tbody>` +
-    r.coefficients.map((c) => `<tr><td>${esc(c.name)}</td><td class="num-cell">${fmt(c.hr)} (${fmtCI(c.ci95)})</td><td class="num-cell">${fmt(c.beta)} (${fmt(c.se)})</td><td class="num-cell">${c.p < 0.001 ? '&lt;0.001' : fmt(c.p)}</td></tr>`).join('') +
+    r.coefficients.map((c) => `<tr><td>${esc(c.name)}</td><td class="num-cell">${fmt(c.hr)} (${fmtCI(c.ci95)})</td><td class="num-cell">${fmt(c.beta)} (${fmt(c.se)})</td><td class="num-cell">${pCell(c.p)}</td></tr>`).join('') +
     `</tbody></table></div>
     <p>Likelihood-ratio χ²(${r.likelihoodRatio.df})=${fmt(r.likelihoodRatio.statistic)}، ${pText(r.likelihoodRatio.p)} · Score χ²(${r.score.df})=${fmt(r.score.statistic)}، ${pText(r.score.p)} · Wald χ²(${r.wald.df})=${fmt(r.wald.statistic)}، ${pText(r.wald.p)}</p>
     <p>Concordance=${fmt(r.concordance)} (${r.concordancePairs.comparable} زوج قابل للمقارنة)</p>
     <p>فحص proportional hazards (scaled Schoenfeld تقريبي): global χ²(${r.proportionalHazards.global.df})=${fmt(r.proportionalHazards.global.statistic)}، ${pText(r.proportionalHazards.global.p)} · ` +
     r.proportionalHazards.perCovariate.map((x) => `${esc(x.name)}: ρ=${fmt(x.rho)}، ${pText(x.p)}`).join(' · ') + '</p>';
+  html = modelBanner(r) + html;
   r.warnings.forEach((w) => { html += `<p class="warn">⚠️ ${esc(w)}</p>`; });
   html += `<p class="interp">HR ارتباط معدّل بالمتنبئات المختارة، لا أثر سببي مثبت. راجعي الرقابة وproportional hazards والأحداث لكل متغير.</p>`;
   const formulaTerms = predictors.map((p) => ['categorical'].includes(state.varTypes[p]) ||
@@ -1537,8 +1542,8 @@ function runCox() {
   addResult(`Cox regression: ${timeCol} / ${eventCol}=${eventValue}`, html,
     r.coefficients.map((c) => ['Cox proportional hazards (Efron)', timeCol, c.name, r.n,
       `HR=${fmt(c.hr)}`, `events=${r.events}`, c.p, `95% CI ${fmtCI(c.ci95)}; beta=${fmt(c.beta)}; SE=${fmt(c.se)}`,
-      `concordance=${fmt(r.concordance)}`]),
-    `# Cox proportional hazards (Efron ties)\nlibrary(survival)\ndata$.statmed_event <- as.integer(as.character(data$${rName(eventCol)}) == "${eventValue.replace(/"/g, '')}")\ncox_model <- coxph(Surv(${rName(timeCol)}, .statmed_event) ~ ${formulaTerms}, data = data, ties = "efron")\nsummary(cox_model)\ncox.zph(cox_model)  # فحص proportional hazards`,
+      `concordance=${fmt(r.concordance)}; ${r.publication.status}; ${r.publication.banner}`]),
+    `# Cox proportional hazards (Efron ties)${r.publication && !r.publication.publishableAsIs ? '\n# ⛔ ' + r.publication.banner : ''}\nlibrary(survival)\ndata$.statmed_event <- as.integer(as.character(data$${rName(eventCol)}) == "${eventValue.replace(/"/g, '')}")\ncox_model <- coxph(Surv(${rName(timeCol)}, .statmed_event) ~ ${formulaTerms}, data = data, ties = "efron")\nsummary(cox_model)\ncox.zph(cox_model)  # فحص proportional hazards`,
     { type: 'cox', time: timeCol, event: eventCol, eventValue, predictors });
 }
 
@@ -1645,7 +1650,7 @@ function runQuestionnaire() {
           html += `<p><strong>مقارنة مجموع الدرجة حسب ${esc(groupCol)}:</strong>
             ${esc(levels[0])} n=${w.n1} mean=${fmt(w.mean1)} · ${esc(levels[1])} n=${w.n2} mean=${fmt(w.mean2)}<br>
             Welch t(${fmt(w.df, 1)})=${fmt(w.statistic)}، ${pText(w.p)}، فرق=${fmt(w.meanDiff)} (95% CI ${fmtCI(w.ci95)})، d=${fmt(w.cohenD)} ·
-            Mann-Whitney U=${fmt(mw.statistic, 1)}، ${pText(mw.p)}</p>`;
+            Mann-Whitney U=${fmt(mw.statistic, 1)}، ${pText(mw.p)}${methodNote(mw)}</p>`;
         }
       } else html += `<p class="warn">مقارنة الدرجات هنا لمجموعتين فقط؛ ${esc(groupCol)} له ${levels.length} مستوى.</p>`;
     }
@@ -1973,7 +1978,7 @@ function methodsHTML() {
   Two-group numeric comparisons report Welch's t-test and Mann-Whitney U with effect sizes; proportions are compared with
   chi-square / Fisher's exact test with odds ratios, risk ratios and risk differences (95% CIs). Multi-group comparisons use
   one-way ANOVA and Kruskal-Wallis; associations use Pearson and Spearman correlation; paired data use paired t-test and
-  Wilcoxon signed-rank. The expanded catalog also includes one-sample t/Wilcoxon, exact binomial, McNemar, Cochran Q,
+  Wilcoxon signed-rank (exact p-values for small samples without ties/zero differences; otherwise normal approximation with tie and continuity correction, labelled approximate). Mann-Whitney U likewise uses exact p-values when there are no ties and each group has at most 20 observations. The expanded catalog also includes one-sample t/Wilcoxon, exact binomial, McNemar, Cochran Q,
   Friedman with Wilcoxon-Holm post-hoc, repeated-measures ANOVA with Mauchly/Greenhouse-Geisser, two-way ANOVA (Type II),
   ANCOVA with slope-homogeneity check, Tukey HSD and Dunn-Holm post-hoc, ROC/AUC with DeLong CI and user/Youden cut-offs,
   Cohen kappa, ICC forms, and Bland-Altman agreement. Logistic and linear regression use user-selected predictors only;

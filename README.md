@@ -115,7 +115,8 @@ node tests/phase2.test.js       # 256 clinical/units/KM/questionnaire checks
 node tests/e2e.test.js          # 25 guided-workflow end-to-end checks
 node tests/pwa.test.js          # 13 manifest/service-worker/icon checks
 node tests/v12.test.js          # 105 Cox/catalog/charts/sample-size/Excel checks
-# المجموع: 604 اختبارات
+node tests/v121.test.js         # 30 exact-tests/kappa-CI/model-warning/p-format checks
+# المجموع: 634 اختبارًا
 ```
 
 ## حدود النسخة · Limitations
@@ -151,3 +152,15 @@ tests/        اختبارات آلية (Node) وfixture Excel حقيقي
 VALIDATION.md توثيق التحقق مقابل المراجع
 README.md     هذا الملف
 ```
+
+## v1.2.1
+
+- Mann-Whitney U وWilcoxon signed-rank: قيم p دقيقة exact للعينات الصغيرة
+  بلا ties (وWilcoxon بلا فروق صفرية)، وتقريب طبيعي مصرّح به مع سببه عند
+  وجود ties/أصفار أو تجاوز حد exact، في الواجهة والتقرير وCSV وسكربت R.
+- نماذج logistic/Cox ذات separation أو عدم تقارب أو EPV<10 أو collinearity
+  تظهر بحالة «غير صالح للنشر كما هو» وتنبيه «لا يُنشر هذا النموذج كما هو؛
+  راجعه مع إحصائي».
+- فترة ثقة Cohen kappa بصيغة Fleiss-Cohen-Everitt القياسية.
+- عرض p بأربعة أرقام عشرية قرب حدود الدلالة (0.04–0.06) فلا تظهر 0.0499
+  على أنها 0.050.

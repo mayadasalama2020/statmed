@@ -338,6 +338,9 @@
     if (p === null || p === undefined || isNaN(p)) return '—';
     if (p < 0.001) return '<0.001';
     if (p > 0.999) return '>0.999';
+    // Four decimals near common significance thresholds so that, e.g.,
+    // 0.0499 is never displayed as 0.050 and mistaken for non-significant.
+    if (p >= 0.04 && p <= 0.06) return p.toFixed(4);
     return p.toFixed(3);
   }
 
@@ -441,6 +444,59 @@
     };
   }
 
+  function exactMannWhitneyP(n1, n2, U) {
+    // Distribution of U under H0 by counting rank subsets (no ties).
+    var N = n1 + n2, maxSum = N * (N + 1) / 2;
+    var dp = [];
+    for (var i = 0; i <= n1; i++) dp.push(new Array(maxSum + 1).fill(0));
+    dp[0][0] = 1;
+    for (var rank = 1; rank <= N; rank++) {
+      for (var k = Math.min(rank, n1); k >= 1; k--) {
+        for (var sumR = maxSum - rank; sumR >= 0; sumR--) {
+          dp[k][sumR + rank] += dp[k - 1][sumR];
+        }
+      }
+    }
+    var offset = n1 * (n1 + 1) / 2, total = 0, lower = 0, upper = 0;
+    for (var sum2 = 0; sum2 <= maxSum; sum2++) {
+      var count = dp[n1][sum2]; if (!count) continue;
+      total += count;
+      var u = sum2 - offset;
+      if (u <= U) lower += count;
+      if (u >= U) upper += count;
+    }
+    // R wilcox.test / scipy method='exact' two-sided definition.
+    return Math.min(1, 2 * Math.min(lower, upper) / total);
+  }
+
+  function exactWilcoxonP(n, wPlus) {
+    // Distribution of W+ over subsets of ranks 1..n (no ties/zeros).
+    var maxSum = n * (n + 1) / 2;
+    var dp = new Array(maxSum + 1).fill(0); dp[0] = 1;
+    for (var rank = 1; rank <= n; rank++) {
+      for (var sumR = maxSum - rank; sumR >= 0; sumR--) dp[sumR + rank] += dp[sumR];
+    }
+    var total = Math.pow(2, n), lower = 0, upper = 0;
+    for (var w = 0; w <= maxSum; w++) {
+      if (w <= wPlus) lower += dp[w];
+      if (w >= wPlus) upper += dp[w];
+    }
+    return Math.min(1, 2 * Math.min(lower, upper) / total);
+  }
+
+  function modelPublicationStatus(warnings, severePatterns) {
+    var severe = (warnings || []).filter(function (w) {
+      return severePatterns.some(function (re) { return re.test(w); });
+    });
+    return {
+      publishableAsIs: severe.length === 0,
+      status: severe.length ? 'غير صالح للنشر كما هو' : 'لا تحذير جسيم',
+      severeWarnings: severe,
+      banner: severe.length ?
+        'لا يُنشر هذا النموذج كما هو؛ راجعه مع إحصائي. الأسباب: ' + severe.join(' ') : ''
+    };
+  }
+
   function mannWhitney(a, b) {
     var va = clean(a), vb = clean(b);
     var n1 = va.length, n2 = vb.length, N = n1 + n2;
@@ -458,11 +514,18 @@
       if (U > meanU) z = (U - meanU - 0.5) / sdU;
       else if (U < meanU) z = (U - meanU + 0.5) / sdU;
     }
+    var hasTies = rk.ties.length > 0;
+    var useExact = !hasTies && n1 <= 20 && n2 <= 20 && n1 > 0 && n2 > 0;
     return {
       test: 'Mann-Whitney U',
       statistic: U,
       z: z,
-      p: normalPValue(z),
+      p: useExact ? exactMannWhitneyP(n1, n2, U) : normalPValue(z),
+      method: useExact ? 'exact' : 'normal-approximation',
+      methodLabel: useExact ? 'Exact p-value (no ties, each group ≤ 20)' :
+        'Approximate p-value (normal approximation with tie and continuity correction' +
+        (hasTies ? '; ties present' : '; group size above exact limit 20') + ')',
+      ties: hasTies,
       n1: n1, n2: n2,
       median1: median(va), median2: median(vb),
       rankBiserial: n1 * n2 > 0 ? (2 * U) / (n1 * n2) - 1 : NaN
@@ -737,8 +800,9 @@
   }
 
   function wilcoxon(before, after) {
-    var diffs = pairedDifferences(before, after)
-      .filter(function (d) { return d !== 0; });
+    var allDiffs = pairedDifferences(before, after);
+    var zerosExcluded = allDiffs.filter(function (d) { return d === 0; }).length;
+    var diffs = allDiffs.filter(function (d) { return d !== 0; });
     var n = diffs.length;
     var abs = diffs.map(function (d) { return Math.abs(d); });
     var rk = ranks(abs);
@@ -757,11 +821,20 @@
       else if (wPlus < meanW) z = (wPlus - meanW + 0.5) / sdW;
     }
     var total = wPlus + wMinus;
+    var hasTies = rk.ties.length > 0;
+    var useExact = !hasTies && zerosExcluded === 0 && n <= 25 && n > 0;
     return {
       test: 'Wilcoxon signed-rank',
       statistic: wPlus,
       z: z,
-      p: normalPValue(z),
+      p: useExact ? exactWilcoxonP(n, wPlus) : normalPValue(z),
+      method: useExact ? 'exact' : 'normal-approximation',
+      methodLabel: useExact ? 'Exact p-value (no ties or zero differences, n ≤ 25)' :
+        'Approximate p-value (normal approximation with tie and continuity correction' +
+        (hasTies ? '; ties present' : zerosExcluded ? '; zero differences excluded' :
+          '; n above exact limit 25') + ')',
+      ties: hasTies,
+      zerosExcluded: zerosExcluded,
       n: n,
       // Matched-pairs rank-biserial correlation.
       rankBiserial: total > 0 ? (wPlus - wMinus) / total : NaN
@@ -1051,7 +1124,11 @@
       events: events,
       converged: converged,
       iterations: iterations,
+      epv: dm.predictors > 0 ? Math.min(events, n - events) / dm.predictors : NaN,
       warnings: warnings,
+      publication: modelPublicationStatus(warnings,
+        [/Events per variable/i, /separation/i, /did not converge/i,
+         /singular/i, /collinear/i]),
       coefficients: coefficients
     };
   }
@@ -2012,7 +2089,12 @@
       concordancePairs: { comparable: comparable, concordant: concordant,
         discordant: discordant, tiedRisk: tiedRisk },
       proportionalHazards: { perCovariate: phPer, global: phGlobal },
+      epv: epv,
       warnings: warnings,
+      publication: modelPublicationStatus(warnings,
+        [/Events per variable/i, /monotone likelihood/i, /separation/i,
+         /did not converge/i, /singular/i, /collinear/i, /constant/i,
+         /not identifiable/i]),
       coefficients: coefficients
     };
   }
@@ -2169,7 +2251,7 @@
     var posthoc = [];
     for (var i = 0; i < k; i++) for (var j = i + 1; j < k; j++) {
       var w = wilcoxon(rows.map(function (r) { return r[i]; }), rows.map(function (r) { return r[j]; }));
-      posthoc.push({ pair: [i, j], statistic: w.statistic, z: w.z, p: w.p,
+      posthoc.push({ pair: [i, j], statistic: w.statistic, z: w.z, p: w.p, method: w.method, methodLabel: w.methodLabel,
         rankBiserial: w.rankBiserial });
     }
     var adj = adjustPValues(posthoc.map(function (x) { return x.p; }), 'holm');
@@ -2588,13 +2670,45 @@
         (pairsAB.filter(function (p) { return String(p[1]) === String(lv); }).length / n);
     });
     var kappa = pe < 1 ? (po - pe) / (1 - pe) : NaN;
-    // Large-sample SE (simple Fleiss-Cohen-Everitt style approximation).
-    var se = pe < 1 ? Math.sqrt(po * (1 - po) / (n * Math.pow(1 - pe, 2))) : NaN;
+    // Fleiss-Cohen-Everitt (1969) large-sample variance for Cohen's kappa,
+    // as used for kappa CIs in standard implementations (e.g. R irr/psych):
+    // Var = {sum_i p_ii[1-(p_i.+p_.i)(1-k)]^2
+    //        + (1-k)^2 sum_{i!=j} p_ij(p_.i+p_j.)^2
+    //        - [k - pe(1-k)]^2} / [n(1-pe)^2].
+    var se = NaN, seNull = NaN;
+    if (pe < 1) {
+      var rowP = {}, colP = {}, cellP = {};
+      levels.forEach(function (lv) { rowP[String(lv)] = 0; colP[String(lv)] = 0; });
+      pairsAB.forEach(function (pr) {
+        rowP[String(pr[0])] += 1 / n; colP[String(pr[1])] += 1 / n;
+        var key = String(pr[0]) + '\u0001' + String(pr[1]);
+        cellP[key] = (cellP[key] || 0) + 1 / n;
+      });
+      var term1 = 0, term2 = 0;
+      levels.forEach(function (li) {
+        var pii = cellP[String(li) + '\u0001' + String(li)] || 0;
+        term1 += pii * Math.pow(1 - (rowP[String(li)] + colP[String(li)]) * (1 - kappa), 2);
+        levels.forEach(function (lj) {
+          if (String(li) === String(lj)) return;
+          var pij = cellP[String(li) + '\u0001' + String(lj)] || 0;
+          term2 += pij * Math.pow(colP[String(li)] + rowP[String(lj)], 2);
+        });
+      });
+      var variance = (term1 + Math.pow(1 - kappa, 2) * term2 -
+        Math.pow(kappa - pe * (1 - kappa), 2)) / (n * Math.pow(1 - pe, 2));
+      se = Math.sqrt(Math.max(0, variance));
+      var nullTerm = pe + pe * pe;
+      levels.forEach(function (lv) {
+        nullTerm -= rowP[String(lv)] * colP[String(lv)] *
+          (rowP[String(lv)] + colP[String(lv)]);
+      });
+      seNull = Math.sqrt(Math.max(0, nullTerm / (n * Math.pow(1 - pe, 2))));
+    }
     var z = normalQuantile(0.975);
     return { test: "Cohen's kappa", n: n, levels: levels, observedAgreement: po,
-      expectedAgreement: pe, kappa: kappa, se: se,
+      expectedAgreement: pe, kappa: kappa, se: se, seNull: seNull, seMethod: 'Fleiss-Cohen-Everitt large-sample variance',
       ci95: [kappa - z * se, kappa + z * se],
-      z: se > 0 ? kappa / se : NaN, p: se > 0 ? normalPValue(kappa / se) : NaN };
+      z: seNull > 0 ? kappa / seNull : NaN, p: seNull > 0 ? normalPValue(kappa / seNull) : NaN };
   }
 
   function icc(matrix) {
