@@ -2,7 +2,7 @@
    Data files are never cached or sent anywhere; only the app's own
    static files are stored. SheetJS 0.20.3 is vendored locally and
    precached, so Excel, CSV and all analysis work offline after first load. */
-const CACHE = 'statmed-v1.2.3';
+const CACHE = 'statmed-v1.5.0';
 const CORE = [
   './', './index.html', './styles.css', './stats.js', './app.js',
   './manifest.webmanifest', './vendor/xlsx.full.min.js',

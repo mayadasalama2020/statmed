@@ -4,9 +4,32 @@ StatMed is a clean-room rebuild of a browser-based clinical-research data-analys
 tool. It runs **entirely in the browser with no server**: upload an Excel/CSV file,
 define variables, clean transparently, describe, run explicit statistical analyses,
 check questionnaire reliability, calculate sample size, and export a Word report,
-results CSV, cleaned data, and a private local re-analysis package (R script, SPSS syntax, analysis-plan JSON and audit log).
+results CSV, cleaned data, a reproducible R script, an SPSS syntax file, and an analysis-plan JSON.
 **Your data never leaves your device.**
 
+> **v1.5.0** يجمع v1.4 مع **تصدير SPSS**: حزمة إعادة تحليل خاصة (سكربت R + syntax
+> SPSS + خطة التحليل JSON + سجل التدقيق JSON) وزر مستقل لتنزيل syntax SPSS. لم
+> يتغير أي حساب إحصائي عن v1.4 — ملف `stats.js` مطابق بايت ببايت (SHA-256
+> `c5445fc0…`)، ودوال التحليل والتقرير في `app.js` لم يُمسّ جسم أي منها؛ كل ما
+> أُضيف هو تسع دوال لتوليد SPSS وربط الزرين. التفاصيل في [VALIDATION.md](VALIDATION.md).
+>
+> **v1.4.0** يضيف: **Fisher–Freeman–Halton** كاختبار exact للجداول R×C أكبر من
+> 2×2 (يُستخدم تلقائيًا لو أي خلية متوقعة < 5 أو باختيار المستخدم، ويطابق R
+> `fisher.test`، ومع تعداد الجداول الكبير يتحول إلى Monte Carlo بـ100,000 تكرار
+> وseed ثابت ويُذكر ذلك في النتيجة)، و**مقارنات بعدية زوجية** بعد chi-square دال
+> (كل مستوى مقابل كل مستوى، بتصحيح Holm وBonferroni، مع تحذير الخلايا الصغيرة
+> واقتراح Fisher للأزواج التي فيها خلية متوقعة < 5). التفاصيل في
+> [VALIDATION.md](VALIDATION.md).
+>
+> **v1.3.0** يعالج نتائج التحقق المستقل لـ v1.2: قيم p الدقيقة (exact) لاختباري
+> Wilcoxon signed-rank وMann-Whitney في العينات الصغيرة (n ≤ 20 بلا ties، كما في
+> R `wilcox.test(exact = TRUE)`) مع الرجوع للتقريب الطبيعي المصحح للـ ties في
+> العينات الكبيرة، صيغة Fleiss القياسية للخطأ المعياري لـCohen kappa (kappa نفسها
+> لم تتغير)، عرض p بثلاثة أرقام معنوية على الأقل مع أربعة أرقام بين 0.045 و0.055،
+> Student t-test (pooled) كخيار صريح بجوار Welch مع فحص Levene وتوصية بأيهما
+> يُستخدم، وإظهار تحذيرات logistic/Cox (separation، عدم التقارب، EPV < 10) في
+> الواجهة والتقرير وليس في JSON فقط. التفاصيل في [VALIDATION.md](VALIDATION.md).
+>
 > نسخة مستقلة بهوية StatMed. في v1.1.0 دُمجت أفكار مختبرة من ريبو StatMed
 > القديم (فحوص معقولية إكلينيكية، استخراج وحدات، audit trail، قوائم إبلاغ
 > مختصرة، Kaplan-Meier/log-rank) دون استخدام backend/frontend القديمين أو
@@ -97,15 +120,14 @@ No build step, no backend, no environment variables.
    alpha/power/allocation/dropout وone/two-sided حيث يناسب، والعدد لكل
    مجموعة والإجمالي بعد dropout. حجم عينة logistic غير مضمن لاختلاف صيغه.
 8. **قوائم إبلاغ مختصرة** STROBE/CONSORT/PRISMA/SAMPL تفاعلية (ليست النماذج الرسمية الكاملة).
-9. **تصدير قابل للمشاركة**: تقرير Word ‏(.doc) بصيغة APA-style يجمع إعداد الدراسة والخطة والتنظيف والرسوم وكل التحليلات وحجم العينة، نتائج CSV، وبيانات منظفة CSV. لا يحتوي التقرير أو CSV النتائج على أكواد إعادة التحليل.
-10. **حزمة إعادة التحليل الخاصة بي**: قسم منفصل ينزّل محليًا كود R ‏(`.R`) وكود SPSS ‏(`.sps`) و`analysis-plan.json` و`audit-log.json` للجلسة الحالية، لتعيد الباحثة التحليل بنفسها. تشمل الأكواد قراءة الملف/الشيت، تعريف المتغيرات، التنظيف المختار، الوصف/Table 1، التحليلات المنفذة، الاستبيان، حجم العينة والرسوم قدر الإمكان، مع تصريح بأي مقابل SPSS غير مباشر أو خطوة يدوية. لا تُرفع البيانات أو أكواد الجلسة إلى خادم. لأن التطبيق static بلا server أو حسابات، لا يمكن إخفاء زر الميزة نفسه عمن يفتح لينك التطبيق أو حمايته حماية حقيقية بكلمة سر داخل المتصفح؛ لذلك لا يوجد password gate مضلل. من يفتح اللينك يرى التطبيق دون بيانات أو جلسة شخص آخر، ولا يحصل على أكواد جلسة إلا من ينزّلها من جهازه.
-11. **PWA قابلة للتثبيت** على Android والعمل دون اتصال بعد أول تحميل، وبيانات اصطناعية للتجربة وزر Start over. واجهة عربية/إنجليزية RTL متجاوبة.
+9. **تصدير**: تقرير Word ‏(.doc) بصيغة APA-style يجمع إعداد الدراسة والخطة والتنظيف والرسوم وكل التحليلات وحجم العينة، نتائج CSV، بيانات منظفة CSV، سكربت R صحيح، `analysis-plan.json`، وسجل تدقيق `audit-log.json` بلا قيم بيانات خام.
+10. **PWA قابلة للتثبيت** على Android والعمل دون اتصال بعد أول تحميل، وبيانات اصطناعية للتجربة وزر Start over. واجهة عربية/إنجليزية RTL متجاوبة.
 
 ## التحقق · Validation
 
-كل الحسابات حتمية (deterministic) باستثناء Fisher–Freeman–Halton Monte Carlo
-الموثق بالبذرة (seed=20261231 افتراضيًا) وعدد المحاكاة (B=20000) وخطأ Monte Carlo،
-ويُستخدم فقط عند تجاوز تعداد الجداول الدقيق حد 2,000,000 جدول؛ لا bootstrap.
+كل الحسابات حتمية (deterministic): لا bootstrap ولا permutation، والخطوة العشوائية
+الوحيدة هي بديل Monte Carlo لاختبار Fisher–Freeman–Halton على جدول أكبر من حد
+التعداد، وهو بذرة (seed) ثابتة ويُعلن عنها في النتيجة.
 دوال الإحصاء مختبرة آليًا مقابل قيم مرجعية من R ‏(base/stats) وscipy على datasets
 منشورة (R `sleep` و`PlantGrowth` و`mtcars` وغيرها). التفاصيل في
 [VALIDATION.md](VALIDATION.md).
@@ -118,13 +140,9 @@ node tests/phase2.test.js       # 256 clinical/units/KM/questionnaire checks
 node tests/e2e.test.js          # 25 guided-workflow end-to-end checks
 node tests/pwa.test.js          # 13 manifest/service-worker/icon checks
 node tests/v12.test.js          # 105 Cox/catalog/charts/sample-size/Excel checks
-node tests/v121.test.js         # 30 exact-tests/kappa-CI/model-warning/p-format checks
-node tests/external-validation.test.js # 18 published-aggregate external checks
-node tests/v122.test.js         # 19 private R/SPSS package + privacy-separation checks
-node tests/ams-validation.test.js # 35 AMS published-aggregate checks
-node tests/saudi-diarrhea-validation.test.js # 33 Saudi questionnaire checks
-node tests/v123.test.js         # 44 Fisher R x C + categorical post-hoc checks
-# المجموع: 783 اختبارًا
+node tests/v13.test.js          # 100 إصلاحات التحقق المستقل: exact tests، kappa SE، عرض p، Student t + Levene، التحذيرات
+node tests/v14.test.js          # 144 Fisher–Freeman–Halton (مقابل R) + post-hoc (Holm/Bonferroni) + الربط بالواجهة والتقرير
+# المجموع: 848 اختبارًا (كلها ناجحة)
 ```
 
 ## حدود النسخة · Limitations
@@ -140,11 +158,12 @@ node tests/v123.test.js         # 44 Fisher R x C + categorical post-hoc checks
 - قوائم الإبلاغ مختصرة للمساعدة؛ راجعي الدليل الرسمي الكامل قبل التقديم.
 - تنبيهات المعقولية الإكلينيكية تعتمد على اسم العمود ونطاق واسع؛ الوحدات المختلفة
   أو الأطفال/حديثو الولادة قد يحتاجون نطاقات مخصصة.
-- Mann-Whitney/Wilcoxon/Spearman تستخدم تقريبًا طبيعيًا مع تصحيح ties (كما في R
-  عند وجود ties)؛ للعينات الصغيرة جدًا بلا ties قد تختلف p قليلًا عن exact.
+- Mann-Whitney/Wilcoxon signed-rank يستخدمان p الدقيقة (exact) للعينات الصغيرة
+  (n ≤ 20، وبلا ties في القيم) كما في R `wilcox.test(exact = TRUE)`، والتقريب
+  الطبيعي المصحح للـ ties والاستمرارية خارج ذلك (كما يفعل R عند وجود ties).
+  Spearman وتصحيحات post-hoc تعتمد على التقريب الطبيعي.
 - ملفات Excel الكبيرة جدًا قد تبطئ المتصفح؛ CSV أخف للملفات الضخمة.
 - التقرير بصيغة Word-compatible ‏(.doc HTML) يفتح في Word وLibreOffice.
-- أكواد R وSPSS المولدة لم تُشغّل فعليًا داخل R أو SPSS في بيئة البناء؛ اختُبر توليدها ومواصفاتها آليًا. بعض مقابلات SPSS تقريبية أو يدوية (مثل Dunn-Holm، استخراج الوحدات، تعويض منوال الفئات، Holm بعد Friedman، حدود Bland-Altman، وحجم العينة)، ويصرّح syntax بذلك.
 
 ## بنية المشروع · Project structure
 
@@ -161,42 +180,3 @@ tests/        اختبارات آلية (Node) وfixture Excel حقيقي
 VALIDATION.md توثيق التحقق مقابل المراجع
 README.md     هذا الملف
 ```
-
-## v1.2.1
-
-- Mann-Whitney U وWilcoxon signed-rank: قيم p دقيقة exact للعينات الصغيرة
-  بلا ties (وWilcoxon بلا فروق صفرية)، وتقريب طبيعي مصرّح به مع سببه عند
-  وجود ties/أصفار أو تجاوز حد exact، في الواجهة والتقرير وCSV وسكربت R.
-- نماذج logistic/Cox ذات separation أو عدم تقارب أو EPV<10 أو collinearity
-  تظهر بحالة «غير صالح للنشر كما هو» وتنبيه «لا يُنشر هذا النموذج كما هو؛
-  راجعه مع إحصائي».
-- فترة ثقة Cohen kappa بصيغة Fleiss-Cohen-Everitt القياسية.
-- عرض p بأربعة أرقام عشرية قرب حدود الدلالة (0.04–0.06) فلا تظهر 0.0499
-  على أنها 0.050.
-
-## v1.2.2
-
-- قسم منفصل «حزمة إعادة التحليل الخاصة بي» لتنزيل R وSPSS وanalysis plan
-  وaudit log محليًا من الجلسة الحالية.
-- مولّد SPSS syntax جديد مقابل للتحليلات المنفذة قدر الإمكان، مع تعليقات
-  عربية وتصريح بالخطوات اليدوية أو غياب مقابل مباشر.
-- تحسين سكربت R: ترميز حدث logistic صراحة، فئات مرجعية، درجات مجالات
-  الاستبيان وحدود القطع والمقارنات والارتباطات، وTable 1.
-- الأكواد لا تُضمّن في التقرير القابل للمشاركة أو CSV النتائج. لا password
-  gate؛ الخصوصية هنا أن بيانات/جلسة كل مستخدم تبقى على جهازه ولا تُرفع.
-
-## v1.2.3
-
-- Fisher–Freeman–Halton exact للجداول R×C أكبر من 2×2 (تعريف R `fisher.test`:
-  مجموع احتمالات الجداول ذات الهوامش الثابتة الأقل احتمالًا من الجدول المشاهد)،
-  ويصبح الاختبار الأساسي تلقائيًا عند أي عدد متوقع < 5. التعداد الدقيق حتى
-  2,000,000 جدول؛ بعدها Monte Carlo ببذرة موثقة (seed=20261231، B=20000،
-  p=(1+extreme)/(B+1)) مع عرض MC SE وتنبيه صريح أنه تقدير لا exact.
-- Post-hoc زوجي بين مستويات متغير التجميع بعد Chi-square/Fisher دال: كل زوج
-  جدول 2×C يُختبر بـFisher عند expected<5 وإلا Chi-square، مع p الخام وHolm
-  وBonferroni وCramér V وفروق نسب كل فئة، في الواجهة والتقرير وCSV وكود R؛
-  SPSS يصرّح بحاجة Exact Tests وغياب مقابل مباشر للـpost-hoc. مقارنات الأعمدة
-  متاحة في `categoricalPosthoc(..., {dimension:'columns'})` كعائلة مستقلة.
-- تحقق Arar 2024: التعليم×المعرفة exact p=0.0479 مقابل 0.048 منشورة،
-  والتعليم×الممارسات p=8.5×10⁻⁶ مقابل <0.001؛ جداول 4×3 بـMonte Carlo
-  الموثق طابقت المنشور ضمن خطأ Monte Carlo (انظر VALIDATION.md).

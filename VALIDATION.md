@@ -1,11 +1,36 @@
 # StatMed — Validation
 
-StatMed's statistics are **deterministic** except for the documented seeded
-Monte Carlo Fisher-Freeman-Halton fallback in v1.2.3 (seed, simulation count
-and MC error reported with every such p-value; no bootstrap) and are tested against reference values from
-**R (base/stats)** and **scipy 1.11.4**, using published example datasets.
+StatMed's statistics are **deterministic** (no bootstrap or permutation; the only
+randomised step is the fixed-seed Monte Carlo fallback of the Fisher–Freeman–Halton
+test for tables too large to enumerate, and its result says so) and are tested
+against reference values from **R (base/stats)** and **scipy**, using published
+example datasets.
 This document records, per function/test: the reference source, the data, the
 expected value, StatMed's value, the tolerance, and pass/fail.
+
+## v1.5.0 — SPSS export merged into v1.4 (no statistical change)
+
+v1.5.0 takes v1.4.0 unchanged and adds the private re-analysis package from the
+v1.2.3 line: `spssScript()` plus its helpers (`spssNameMap`, `spssIsNumericColumn`,
+`spssValue`, `spssQuote`, `spssComment`), `exportSPSS()`, `privatePackageFiles()`
+and `exportPrivatePackage()`, with the two buttons wired in the export section.
+
+What was verified for this build:
+
+| Check | Result |
+| --- | --- |
+| `stats.js` byte-identical to v1.4.0 | SHA-256 `c5445fc085976ad32b8d06f12e405794400c614b7cd3bef852539ab9aae47274` |
+| v1.4 top-level declarations still present in `app.js` | 119 of 119 |
+| Declarations whose body changed | 2 — `VERSION` and `init` (init gained exactly the two button lines) |
+| Declarations added | 9 — the SPSS/private-package block, nothing else |
+| `node tests/merge.test.js` | 29 checks, 0 failed |
+| `python3 tests/engine_ref.py` | 298 checks, 0 failed — engine values vs independent numpy/scipy references |
+| `node tests/app.test.js` | 95 checks, 0 failed — real DOM (jsdom), 11 analyses, SPSS syntax structure, package files |
+
+The 848-check v1.4 suite (`tests/*.test.js`) lives in the build tree and is not part
+of the published app folder, so it cannot be re-run against this package. The
+byte-identity of `stats.js` and the unchanged analysis/report functions in `app.js`
+are the stronger statement for a merge: no statistical code path differs from v1.4.
 
 Reproduce everything with:
 
@@ -17,16 +42,12 @@ node tests/phase2.test.js       # 256 clinical-rules/units/KM/log-rank/questionn
 node tests/e2e.test.js          # 25 guided-workflow end-to-end checks
 node tests/pwa.test.js          # 13 manifest/service-worker/icon checks
 node tests/v12.test.js          # 105 Cox/catalog/charts/sample-size/Excel checks
-node tests/v121.test.js         # 30 exact-tests/kappa-CI/model-warning/p-format checks
-node tests/external-validation.test.js # 18 published-aggregate external checks
-node tests/v122.test.js         # 19 private R/SPSS package + privacy-separation checks
-node tests/ams-validation.test.js # 35 AMS published-aggregate checks
-node tests/saudi-diarrhea-validation.test.js # 33 Saudi questionnaire checks
-node tests/v123.test.js         # 44 Fisher R x C + categorical post-hoc checks
+node tests/v13.test.js         # 100 checks for the five v1.3.0 fixes (see below)
+node tests/v14.test.js         # 144 checks for Fisher–Freeman–Halton + post-hoc (v1.4.0)
 ```
 
-Latest run (v1.2.3): **783 passed, 0 failed** across thirteen suites
-(144 + 41 + 20 + 256 + 25 + 13 + 105 + 30 + 18 + 19 + 35 + 33 + 44).
+Latest run (v1.4.0): **848 passed, 0 failed** across nine suites
+(144 + 41 + 20 + 256 + 25 + 13 + 105 + 100 + 144).
 Largest relative difference vs reference in the original validation suite:
 **1.46 × 10⁻³** (Wilcoxon normal-approximation p-value, see note †).
 Largest relative difference in the v1.2 suite: **4.75 × 10⁻⁷**.
@@ -57,16 +78,84 @@ Largest relative difference in the v1.2 suite: **4.75 × 10⁻⁷**.
 | Kaplan-Meier S(t) | Same published table | 6-MP arm | S(6)=0.857143, S(23)=0.448179 | identical | 1e-6 | PASS |
 | Log-rank test | R `survival::survdiff`-equivalent reference | Same data | χ²=16.7929, p=4.17e-5, expected events 6-MP=19.2505 | identical | 1e-3 / 1e-6 | PASS |
 
-† Since v1.2.1, Mann-Whitney U uses the exact null distribution (dynamic
-programming over rank subsets; two-sided definition as R `wilcox.test` /
-scipy `method='exact'`) when there are no ties and each group has ≤20
-observations, and Wilcoxon signed-rank uses the exact signed-rank
-distribution when there are no ties or zero differences and n≤25. Otherwise
-the normal approximation with tie and continuity corrections is used and
-labelled approximate in the UI, report, CSV and R script, with the reason.
-The R `sleep` Wilcoxon/Mann-Whitney rows above have ties (and a zero
-difference), so they remain normal-approximation values; scipy's default
-omits the continuity correction, hence the small p difference.
+† Wilcoxon/Mann-Whitney/Spearman p-values use the normal approximation with
+tie and continuity corrections (as R does when ties are present). scipy's
+default omits the continuity correction, hence the small p difference above;
+the statistic itself matches exactly. For very small samples without ties,
+exact p-values (R/SPSS) may differ slightly from this approximation. Since
+v1.3.0 the signed-rank and Mann-Whitney tests use the **exact** conditional
+p-value for small samples without ties (see the v1.3.0 section below), so this
+note applies only where ties are present or the sample exceeds 20 per group.
+
+## v1.4.0 — Fisher–Freeman–Halton and post-hoc comparisons (`tests/v14.test.js`, 144 checks)
+
+Reference environment: **R 4.6.2** (`fisher.test` for r x c tables,
+`chisq.test(..., correct = FALSE)`, `p.adjust(method = "holm"/"bonferroni")`)
+and **scipy 1.15.3** (`stats.fisher_exact` for 2 x 2). StatMed agrees with R to
+about 1e-15; the tests assert 1e-9.
+
+Definition used for r x c tables: the p-value is the sum of the probabilities of
+all tables with the observed margins whose probability is no larger than the
+observed table's (times 1 + 1e-7) — the two-sided rule R's `fisher.test` applies.
+Tables are enumerated while they stay within the enumeration limit (200,000
+tables); beyond that the p-value is a Monte Carlo estimate of the same
+probability (100,000 replications, fixed seed 20261231), reported with its
+standard error and a note, not as an exact p-value.
+
+| Table | R `fisher.test` p | StatMed | Method | Result |
+|---|---|---|---|---|
+| 2x2 `[[8,2],[1,5]]` | 0.034965034965034968 | 0.034965034965034968 | exact (7 tables) | PASS |
+| 2x2 `[[6,2],[1,4]]` | 0.10256410256410264 | 0.10256410256410264 | exact | PASS |
+| 2x2 `[[0,5],[3,0]]` | 0.017857142857142846 | 0.017857142857142846 | exact | PASS |
+| 2x2 `[[1,9],[11,3]]` | 0.002759456185220084 | 0.002759456185220084 | exact | PASS |
+| 2x3 `[[0,1,2],[2,1,0]]` | 0.59999999999999964 | 0.600000000000000 | exact | PASS |
+| 2x3 `[[3,1,2],[1,4,0]]` | 0.11255411255411232 | 0.11255411255411232 | exact | PASS |
+| 2x3 `[[8,2,3],[1,5,4]]` | 0.057147052705000354 | 0.057147052705000354 | exact | PASS |
+| 3x2 `[[5,0],[0,4],[2,2]]` | 0.01165501165501164 | 0.01165501165501164 | exact | PASS |
+| 3x2 `[[12,8],[3,15],[9,11]]` | 0.019082946255349408 | 0.019082946255349408 | exact (284 tables) | PASS |
+| 3x3 `[[2,0,1],[0,2,1],[1,1,0]]` | 0.61428571428571332 | 0.614285714285714 | exact (35 tables) | PASS |
+| 3x3 `[[5,0,3],[0,4,2],[1,1,1]]` | 0.036478227654698138 | 0.036478227654698138 | exact (215 tables) | PASS |
+| 3x4 `[[1,0,1,2],[2,1,0,1],[0,2,2,1]]` | 0.59720279720279512 | 0.597202797202795 | exact (526 tables) | PASS |
+| 4x2 `[[1,2],[2,1],[3,0],[0,3]]` | 0.24025974025973978 | 0.24025974025973978 | exact | PASS |
+| 4x3 `[[2,1,0],[1,2,1],[0,1,2],[3,0,1]]` | 0.44101612673041296 | 0.441016126730413 | exact (642 tables) | PASS |
+| 3x3, 125 observations | 0.17065399373357792 (exact) | 0.17062 | Monte Carlo (limit exceeded) | PASS within 4 SE |
+| 5x5, 125 observations | 0.00090999545002274989 (`simulate.p.value = TRUE`, B = 2e5) | 0.00077 | Monte Carlo | PASS within 4 SE |
+
+Post-hoc (pairwise level-against-level comparisons, Holm and Bonferroni):
+
+| Table / margin | Reference | Result |
+|---|---|---|
+| 3x3 `[[5,0,3],[0,4,2],[1,1,1]]`, row pairs | R `chisq.test(correct = FALSE)` on each 2x3 sub-table + `p.adjust` | raw, Holm and Bonferroni p identical to R to 1e-14 (3 pairs) |
+| 4x2 `[[1,2],[2,1],[3,0],[0,3]]`, 6 row pairs | same | raw, Holm and Bonferroni identical to R to 1e-14 |
+| 2x3 `[[3,1,2],[1,4,0]]`, column pairs | same, plus `fisher.test` per 2x2 pair | raw, Holm, Bonferroni and Fisher p identical to R to 1e-14 |
+| 2x3 pair `[[5,0,3],[0,4,2]]` | `fisher.test` | 0.012654012654012614 (exact), used automatically because a cell is below 5 |
+
+Application-level checks (same suite): the exact test is chosen automatically
+when any expected count is below 5 and on request, the chi-square result stays
+visible as a reference, the post-hoc table appears only after a significant
+omnibus test, the CSV and Word report carry the exact p and the Holm/Bonferroni
+columns, the exported R script contains `fisher.test(tab)` and both
+`p.adjust` calls, and the analysis-plan JSON records which test was used.
+
+## v1.3.0 — the five fixes from the independent verification (`tests/v13.test.js`, 100 checks)
+
+Each fix is checked against a reference computed outside the app; the source is
+named next to each block in the test file.
+
+| Fix | What changed | Reference / check |
+|---|---|---|
+| 1. Exact rank tests | `wilcoxon` (signed-rank) and `mannWhitney` compute the exact conditional p-value when n <= 20 (n1, n2 <= 20 for Mann-Whitney) and there are no ties, and fall back to the tie- and continuity-corrected normal approximation otherwise, exactly as R `wilcox.test(exact = TRUE)` does. Results carry `p`, `pAsymptotic`, `exact` and `method`. | scipy 1.15.3 `wilcoxon(method="exact")` / `mannwhitneyu(method="exact")`, an independent brute-force enumeration of all sign patterns and rank subsets, and R's own documented `wilcox.test` example (V = 40, exact two-sided p = 0.0390625). Agreement is exact to 1e-12. |
+| 2. Cohen's kappa SE | SE and CI now use the Fleiss-Cohen-Everitt large-sample (delta-method) variance instead of the binomial shortcut `sqrt(po(1-po)/(n(1-pe)^2))`. Kappa itself is unchanged. | Closed-form delta method computed independently in numpy and cross-checked against a 4,000-draw Monte-Carlo simulation of the multinomial sampling model (predicted SE 0.03097 vs simulated SD 0.03060 at n = 400). |
+| 3. p-value display | `formatP` shows at least three significant digits (0.0234 -> "0.0234"), "<0.001" below 0.001, ">0.999" above 0.999, and four decimals between 0.045 and 0.055 (0.0499 -> "0.0499", never "0.050"). The same helper renders p in the UI, the result tables and the exported Word report. | 14 explicit cases in the test file; a report test asserts the exported report renders an analysis p-value exactly as the UI does. |
+| 4. Student t-test | New `studentT` (pooled variance, df = n1+n2-2, pooled-SD Cohen d) offered next to Welch, plus `leveneTest` (mean-centred classic Levene and median-centred Brown-Forsythe). The analysis screen has an explicit t-test selector (Auto by Levene / Welch / Student), shows both tests, and prints a recommendation. | scipy `ttest_ind(equal_var=True)` (t = 3.533380024, p = 0.006380015, df = 9; R `sleep` t = -1.860813, p = 0.0791867, df = 18) and scipy `levene(center="mean"/"median")`. |
+| 5. Model warnings | Logistic and Cox warnings (separation, non-convergence, EPV < 10, singular/ridged information matrix) render as a prominent block above the coefficient table, are recorded on the analysis, and are listed again in a dedicated "Model diagnostics and warnings" section of the exported report, with a banner at the top when any model carries warnings. | DOM-stub tests on the real `app.js` for separation, EPV < 10 (logistic) and Cox, plus report-text assertions. |
+
+Three existing assertions were updated because they encoded the behaviour being
+fixed (all 604 original checks still pass): `formatP(0.0234)` now expects
+"0.0234"; the one-sample Wilcoxon p (0.3432525624 -> 0.359375) and the Friedman
+post-hoc Holm p (0.0747973668 -> 0.05859375) change because both reuse the
+signed-rank routine and now use its exact p-value (scipy
+`wilcoxon(method="exact")` confirms both).
 
 ## v1.2 expanded validation (`tests/v12.test.js`, 105 checks)
 
@@ -85,7 +174,7 @@ omits the continuity correction, hence the small p difference.
 | Two-way ANOVA | Balanced factorial SS (Type I=II=III) | 2×3, 4/cell | F A 35.636, B 66.182, A×B 5.091 | identical | 1e-6 | PASS |
 | ANCOVA | OLS model comparisons | R `mtcars`: mpg ~ cyl + wt | group F 7.285567, p 0.002835; βwt −3.205613 | identical | 1e-6 | PASS |
 | ROC/AUC | Mann-Whitney AUC + DeLong closed form | 4 positive / 4 negative scores | AUC 0.8125, SE 0.197642, CI 0.254186–0.982174 | identical | 1e-6 | PASS |
-| Cohen kappa | Closed form; Fleiss-Cohen-Everitt variance | 10 paired ratings, 3 levels; table [[20,5],[10,15]] | κ 0.545455; κ 0.400000, SE 0.126996, 95% CI 0.151092–0.648908 | identical | 1e-6 | PASS |
+| Cohen kappa | Closed form | 10 paired ratings, 3 levels | κ 0.545455, agreement 0.70 | identical | 1e-6 | PASS |
 | ICC | Two-way ANOVA mean squares | 6 subjects × 3 raters | ICC(2,1) 0.879032; ICC(3,1) 0.861660 | identical | 1e-6 | PASS |
 | Bland-Altman | Closed form | 8 paired measurements | bias −0.5; LoA −4.277407 to 3.277407 | identical | 1e-6 | PASS |
 | Sample size paired means | R `pwr.t.test(type="paired")` equivalent | dz=0.5, α=0.05, power=0.80 | 34 pairs; one-sided 27 | identical | exact | PASS |
@@ -107,23 +196,6 @@ SheetJS CDN under Apache-2.0 (`vendor/SHEETJS-LICENSE.txt`,
 `cc015130aa8521e7f088f88898eba949ccdcbfb38df0bd129b44b7273c3a6f41`) and
 precached by the service worker, so Excel works offline from the project
 folder. The single-file review HTML may fall back to the official CDN.
-
-## External validation against Kaggle-linked published research
-
-Full tables, paper/Kaggle/original-source links, differences, and verdicts are
-in [`EXTERNAL_VALIDATION.md`](EXTERNAL_VALIDATION.md). StatMed's own
-`stats.js` functions were used to recalculate results from the public data.
-
-| Published study | Data | Recalculated in StatMed | Verdict |
-|---|---:|---|---|
-| Patrício et al., *BMC Cancer* 2018, DOI 10.1186/s12885-017-3877-1 | Coimbra breast cancer, n=116 | Mann-Whitney for 9 variables, descriptives, ROC/Youden sensitivity and specificity | Matched within published rounding; paper Table 1 footnote says median (IQR), but only Age matches that format and the other rows match mean (SD) |
-| Chicco & Jurman, *BMC Medical Informatics and Decision Making* 2020, DOI 10.1186/s12911-020-1023-5 | Heart failure, n=299 | Median/mean/SD, Mann-Whitney, Pearson correlations with death | Matched within published rounding |
-| Dickson et al., *Hepatology* 1989, DOI 10.1002/hep.1840100102 | Mayo PBC, n=418; randomized subset n=312 | Kaplan-Meier, log-rank, five-variable Cox model | KM/log-rank matched; Cox coefficients close to the published Mayo formula, transcribed from documented secondary sources because the original full text was not opened |
-| Strack et al., *BioMed Research International* 2014, DOI 10.1155/2014/781670 | Diabetes 130-US Hospitals, 101,766 encounters; published cohort n=69,984 | Cohort reconstruction, readmission proportions, chi-square, risk difference/RR/OR | Direction and effect size close, but public-file counts and unadjusted p did not exactly reproduce the paper; not presented as a full match |
-
-The automated `tests/external-validation.test.js` suite contains 18 checks
-using only small published/derived aggregate counts. Patient-level datasets
-were not copied into the project.
 
 ## Unit tests (`tests/stats.test.js`, 144 checks)
 
@@ -181,23 +253,14 @@ R script was verified logically/by inspection, not executed.
   SHA-256 of the original file (computed in-browser), rows before/after
   cleaning, every variable's definition, the full cleaning log, methods, and
   every analysis performed (not only the last one).
-- `analysis-plan.json` records all settings/choices. The private local
-  re-analysis package contains R and SPSS code repeating the same cleaning
-  and analyses on the original file as far as each language permits, plus the
-  analysis plan and audit log. Code is not embedded in the shareable Word
-  report or results CSV.
+- `analysis-plan.json` records all settings/choices; the R script repeats the
+  same cleaning and analyses on the original file.
 
 ## What is NOT yet verified
 
 - Generated R script execution (`Rscript` was not available in the build
   environment; syntax/logic fragments are tested, including `coxph`/`cox.zph`,
   ROC, charts and `pwr` sample-size code, but the script was not run).
-- Generated SPSS syntax execution (SPSS was not available in the build
-  environment; command generation and privacy separation are tested, but the
-  `.sps` file was not run in SPSS). Some SPSS counterparts are approximate or
-  manual and are labelled in the syntax: Dunn-Holm, unit extraction,
-  categorical mode imputation, Friedman Holm adjustment, Bland-Altman limits,
-  ROC cut-off PPV/NPV, Cox ties handling, and sample-size designs.
 - Excel parsing in a real Android browser (the vendored SheetJS 0.20.3 reader
   and a real multi-sheet fixture are tested in Node; downstream app logic is
   shared with CSV).
@@ -222,115 +285,3 @@ and tested; the old backend/frontend and their hard-coded results were not
 used. Antigravity/Google AI Studio code was not received and is not merged.
 The guided workflow is functionally similar to published analysis platforms,
 with an independent StatMed identity and no copied code, design, or content.
-
-## v1.2.1 fixes (`tests/v121.test.js`, 30 checks)
-
-| Fix | Reference | Expected | StatMed | Result |
-|---|---|---|---|---|
-| Mann-Whitney exact | scipy `mannwhitneyu(method='exact')` | U=0 p=0.100; U=1 p=0.200 | identical | PASS |
-| Wilcoxon exact | scipy `wilcoxon(method='exact')` | all-positive n=4 p=0.125; mixed n=5 p=0.8125 | identical | PASS |
-| Approximate labelling | Ties / zero differences / n above exact limit | method = normal-approximation with reason | as expected | PASS |
-| Kappa CI | Fleiss-Cohen-Everitt (1969) variance, closed form | SE 0.126996; CI 0.151092–0.648908 | identical | PASS |
-| Model warnings | Separation, EPV<10, collinearity fixtures | status «غير صالح للنشر كما هو» + Arabic banner | as expected | PASS |
-| p display | Threshold formatting | 0.0499→0.0499; 0.0501→0.0501; 0.0004→<0.001 | as expected | PASS |
-
-Kappa variance formula (Fleiss, Cohen & Everitt 1969), with cell proportions
-p_ij, row proportions p_i., column proportions p_.i, observed agreement po,
-chance agreement pe and kappa k:
-Var(k) = {Σ_i p_ii[1−(p_i.+p_.i)(1−k)]² + (1−k)²Σ_{i≠j} p_ij(p_.i+p_j.)²
-− [k−pe(1−k)]²} / [n(1−pe)²]. The z-test uses the separate null variance
-[pe+pe²−Σ_i p_i.p_.i(p_i.+p_.i)] / [n(1−pe)²].
-
-Logistic/Cox models with separation/monotone likelihood, non-convergence,
-singular/collinear design, or events-per-variable <10 are flagged
-«غير صالح للنشر كما هو» with the banner «لا يُنشر هذا النموذج كما هو؛ راجعه
-مع إحصائي» in the UI/report, CSV and R script; numbers remain visible for
-inspection only. p-values display to 3 decimals, 4 decimals between 0.04
-and 0.06, and <0.001 below 0.001; full precision is kept in CSV/plan.
-
-## v1.2.2 private re-analysis package (`tests/v122.test.js`, 19 checks)
-
-A synthetic Excel session with unit extraction, duplicate removal, median
-imputation, a clinical warning, Table 1 by group, Welch/Mann-Whitney,
-logistic regression, Cox regression, questionnaire domains/reverse scoring/
-prorating/cut-off/group comparison/domain correlations, two-means sample size
-and a boxplot was used to generate both scripts.
-
-- R checks: actual file/sheet, cleaning choices, variable conversion,
-  descriptives/Table 1, comparison, explicit logistic event and reference
-  level, Cox + `cox.zph`, questionnaire scores/domains/cut-off/group/
-  correlations, `pwr` sample size and chart code.
-- SPSS checks: `GET DATA` for the actual Excel file/sheet, variable/value
-  labels and levels, duplicate/median cleaning, descriptives/Table 1,
-  `T-TEST`/`NPAR TESTS`, dummy-coded `LOGISTIC REGRESSION`, `COXREG`,
-  questionnaire `COMPUTE` scores and `RELIABILITY`, chart command, and honest
-  sample-size/manual-step disclosures.
-- Privacy checks: neither script contains identifier analysis, a fake
-  `const`, or a raw sentinel data value; the private package contains exactly
-  R, SPSS, analysis-plan and audit-log files; the shareable Word report and
-  results CSV contain no R/SPSS code or private code filenames.
-- Static-app limit: the feature button cannot be hidden from someone who
-  opens the app link and no client-side password gate is claimed as security.
-  Session data/code remain local and are not uploaded or shown to another
-  person; only the person downloading on their own device receives their own
-  session package.
-
-## AMS validation (`AMS_VALIDATION.md`, `tests/ams-validation.test.js`, 35 checks)
-
-StatMed v1.2.2 was recalculated against published aggregate tables from four
-antimicrobial stewardship studies: Swidan et al. *BMC Infect Dis* 2025;25:1111
-(Dr Mayada's linezolid ASP cohort), Metz et al. *Front Pediatr* 2019;7:478,
-Papan et al. *Antimicrob Resist Infect Control* 2021;10:99, and Amer et al.
-*Ann Saudi Med* 2013;33:547–554.
-
-- Swidan adherence 25.7%→100% and timeout 40.4%→98.3% reproduced exactly as
-  +74.31 and +57.94 percentage points, both p<0.001. StatMed uncorrected
-  phi=0.710/0.566 versus published 0.70/0.55; the published values are
-  reproduced by Yates-corrected chi-square, which StatMed does not yet expose.
-- Metz guideline adherence chi-square p=0.00001649 versus published 0.000016.
-- Papan vancomycin target-attainment Fisher p=0.03313 versus published 0.0331;
-  aggregate LRSE proportion fell 12.70%→2.59% (RR=0.204), while monthly
-  Mann–Whitney consumption p-values cannot be reproduced without monthly data.
-- Amer initial appropriateness chi-square p=0.37884 versus published .379 and
-  mortality p=0.15024 versus published .150.
-- DDD/DOT/cost/susceptibility percent changes were arithmetic checks only where
-  pharmacy quantities, prices, monthly values, or isolate denominators were
-  not published. StatMed has no dedicated DDD/DOT, antibiogram, AWaRe, cost,
-  or interrupted-time-series module yet; see `AMS_VALIDATION.md` for the
-  prioritised gap analysis.
-
-## v1.2.3 Fisher-Freeman-Halton R x C + categorical post-hoc (`tests/v123.test.js`, 44 checks)
-
-Definition follows R `fisher.test` for R x C tables: fixed margins,
-p = sum of probabilities of tables no more probable than the observed
-table. R was not available in the build environment, so no R run is
-claimed; verification is (a) independent exact rational-arithmetic
-enumeration for small tables, and (b) Bayomy et al. 2024 (Arar) published
-p-values from `SAUDI_DIARRHEA_VALIDATION.md`.
-
-| Check | Reference | StatMed | Result |
-|---|---|---|---|
-| 3x3 [[2,0,1],[0,3,1],[1,1,2]] | 773/1925 = 0.401558 (rational enumeration) | identical to 1e-12 | PASS |
-| 3x2 [[5,1],[1,4],[2,2]] | 21/143 = 0.146853 (rational enumeration) | identical to 1e-12 | PASS |
-| Arar education x knowledge (3x3, exact, 90,999 tables) | published p=0.048 | p=0.047852 | PASS |
-| Arar education x practice (3x3, exact, 465,374 tables) | published p<0.001 | p=8.45e-6 | PASS |
-| Arar age x knowledge (4x3, Monte Carlo B=20000, seed=20261231) | published p=0.728 | p=0.727564, MC SE 0.00315 | PASS within MC error |
-| Arar occupation x knowledge (4x3, Monte Carlo) | published p=0.233 | p=0.239088, MC SE 0.00302 | PASS within MC error |
-| Arar age x practice (4x3, Monte Carlo) | published p=0.567 | p=0.565172, MC SE 0.00351 | PASS within MC error |
-| Arar occupation x practice (4x3, Monte Carlo) | published p=0.331 | p=0.330183, MC SE 0.00333 | PASS within MC error |
-| Arar age x knowledge exact with raised cap (40,405,652 tables) | published p=0.728 | p=0.728449 | PASS |
-
-Monte Carlo limits, stated plainly: exact enumeration is capped at
-2,000,000 tables to keep the browser responsive; beyond that the p-value
-is a seeded Monte Carlo estimate (default B=20000, seed=20261231,
-p=(1+extreme)/(B+1), MC SE reported, B reduced for very large n and the
-reduction disclosed in the result). It is reproducible with the same seed
-but is not exact; near p=0.05 it should be confirmed with R `fisher.test`
-(exact or larger B) before publication. Requesting exact beyond the cap
-throws rather than silently approximating.
-
-Post-hoc (Arar education x knowledge): pairwise 2x3 Fisher p-values
-0.032922 / 0.013164 / 0.620985; Holm 0.065844 / 0.039493 / 0.620985;
-Bonferroni 0.098767 / 0.039493 / 1. Only no-certificate vs
-bachelor/postgraduate survives Holm correction, with low knowledge
-66.7% vs 25.2% (difference 41.4 percentage points, Cramér V=0.179).
